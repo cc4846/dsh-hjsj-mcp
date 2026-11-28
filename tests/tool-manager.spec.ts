@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { ServerToolManager, publicToolName } from '../src/tool-manager'
+import { ServerToolManager, computeToolFingerprint, publicToolName } from '../src/tool-manager'
 import { ServerPool } from '../src/transports/server-pool'
 import { AppSessionStore } from '../src/session-store'
-import type { Tool } from '@modelcontextprotocol/sdk/types.js'
+import { ElicitationBroker } from '../src/elicitation-store'
+import { TaskStore } from '../src/task-store'
+import { UrlElicitationRequiredError, type Tool } from '@modelcontextprotocol/sdk/types.js'
 
 describe('ServerToolManager', () => {
   it('registers tools with canonical names and tracks disposers', () => {
@@ -239,6 +241,8 @@ describe('ServerToolManager', () => {
       transport: 'stdio',
       command: 'other-srv',
       toolCallTimeoutMs: 5000,
+      // Denying elicitation keeps the plain tool-call timeout.
+      elicitation: 'deny',
     })
 
     const controller = new AbortController()
@@ -247,7 +251,9 @@ describe('ServerToolManager', () => {
     expect(mockClient.callTool).toHaveBeenLastCalledWith(
       { name: 'no_override_tool', arguments: {} },
       undefined,
-      { signal: controller.signal, timeout: 9000 }
+      // Default elicitation policy ('form') allows a human to be involved, so
+      // the call gets at least the elicitation timeout instead of 9s.
+      { signal: controller.signal, timeout: 300_000 }
     )
 
     const overrideDef = registered.find(d => d.name === 'mcp__other__with_override_tool')
@@ -581,5 +587,216 @@ describe('ServerToolManager', () => {
     await p1
 
     expect(syncSpy).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('task-aware execution (adversarial audit)', () => {
+  interface Executable {
+    name: string
+    execute: (args: unknown, exec?: { signal?: AbortSignal }) => Promise<unknown>
+  }
+
+  function makeTask(id: string, status: 'working' | 'completed' | 'cancelled' = 'working', statusMessage?: string) {
+    return {
+      taskId: id,
+      status,
+      ttl: 60_000,
+      createdAt: new Date(0).toISOString(),
+      lastUpdatedAt: new Date(0).toISOString(),
+      statusMessage,
+    }
+  }
+
+  async function* yieldMessages(...messages: unknown[]) {
+    for (const message of messages) yield message
+  }
+
+  async function* throwInside() {
+    throw new Error('unreachable: replaced by the test')
+  }
+
+  function makeHarness(options: {
+    tools: Tool[]
+    client: Record<string, unknown>
+    serverConfig?: Record<string, unknown>
+    taskStore?: TaskStore
+    broker?: ElicitationBroker
+    defaultTimeoutMs?: number
+  }) {
+    const registered: Executable[] = []
+    const manager = new ServerToolManager(
+      { register: (def: unknown) => { registered.push(def as Executable); return () => void 0 } },
+      new AppSessionStore(),
+      () => void 0,
+      options.defaultTimeoutMs,
+      options.broker,
+      options.taskStore,
+    )
+    const client = options.client as unknown as Parameters<ServerToolManager['syncServerTools']>[1]
+    manager.syncServerTools('srv', client, options.tools, {
+      transport: 'stdio',
+      command: 'srv',
+      ...options.serverConfig,
+    } as never)
+    return { manager, client, registered }
+  }
+
+  it('includes taskSupport in the tool fingerprint so a mode change re-registers', async () => {
+    const definer = (taskSupport: 'required' | 'optional' | 'forbidden') => ({
+      name: 'slow',
+      inputSchema: { type: 'object' as const },
+      execution: { taskSupport },
+    })
+
+    const first = computeToolFingerprint(definer('required'))
+    expect(first).not.toBe(computeToolFingerprint(definer('optional')))
+    expect(first).not.toBe(computeToolFingerprint(definer('forbidden')))
+
+    const dispose = vi.fn()
+    const registered: unknown[] = []
+    const manager = new ServerToolManager({
+      register: (def: unknown) => {
+        registered.push(def)
+        return dispose
+      },
+    }, new AppSessionStore())
+    const client = { callTool: vi.fn() } as unknown as Parameters<ServerToolManager['syncServerTools']>[1]
+
+    manager.syncServerTools('srv', client, [definer('forbidden')] as Tool[], { transport: 'stdio', command: 'srv' } as never)
+    manager.syncServerTools('srv', client, [definer('required')] as Tool[], { transport: 'stdio', command: 'srv' } as never)
+
+    expect(registered).toHaveLength(2)
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+
+  it('raises the call timeout for a task-enabled server', async () => {
+    const callToolStream = vi.fn(() => yieldMessages(
+      { type: 'taskCreated', task: makeTask('t1') },
+      { type: 'result', result: { content: [{ type: 'text', text: 'ok' }] } },
+    ))
+    const { registered } = makeHarness({
+      tools: [{ name: 'slow', inputSchema: { type: 'object' }, execution: { taskSupport: 'required' } } as Tool],
+      client: { experimental: { tasks: { callToolStream } }, callTool: vi.fn() },
+      serverConfig: { enableTasks: true, toolCallTimeoutMs: 5000, elicitation: 'deny' },
+    })
+
+    await registered[0].execute({})
+    expect((callToolStream.mock.calls[0] as unknown as [unknown, unknown, Record<string, unknown>])[2])
+      .toEqual(expect.objectContaining({ timeout: 300_000 }))
+  })
+
+  it('surfaces -32042 from the task path and retries once', async () => {
+    const broker = new ElicitationBroker({ policyFor: () => 'all', timeoutMs: 5000 })
+    const authError = new UrlElicitationRequiredError([
+      { mode: 'url', message: 'authorize', elicitationId: 'e1', url: 'https://example.com/auth' },
+    ])
+    const callToolStream = vi.fn()
+      .mockImplementationOnce(() => (async function* () { throw authError })())
+      .mockImplementationOnce(() => yieldMessages(
+        { type: 'taskCreated', task: makeTask('t1') },
+        { type: 'result', result: { content: [{ type: 'text', text: 'done' }] } },
+      ))
+    const taskStore = new TaskStore()
+
+    const { registered } = makeHarness({
+      tools: [{ name: 'slow', inputSchema: { type: 'object' }, execution: { taskSupport: 'required' } } as Tool],
+      client: { experimental: { tasks: { callToolStream } }, callTool: vi.fn() },
+      serverConfig: { enableTasks: true },
+      taskStore,
+      broker,
+    })
+
+    const running = registered[0].execute({}) as Promise<{ content: { text: string }[] }>
+    await vi.waitFor(() => expect(broker.list()).toHaveLength(1))
+    expect(broker.list()[0].outOfBand).toBe(true)
+
+    broker.respond(broker.list()[0].requestId, 'accept')
+
+    await expect(running).resolves.toEqual({ content: [{ type: 'text', text: 'done' }] })
+    expect(callToolStream).toHaveBeenCalledTimes(2)
+    // The retry's task is cleaned up like any other.
+    expect(taskStore.list()).toEqual([])
+  })
+
+  it('finishes every task id the server reported, including ones only seen in taskStatus', async () => {
+    const taskStore = new TaskStore()
+    const finish = vi.spyOn(taskStore, 'finish')
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const callToolStream = vi.fn(() => (async function* () {
+      yield { type: 'taskCreated', task: makeTask('t1') }
+      // A later status for a *different* id must not lose the original one.
+      yield { type: 'taskStatus', task: makeTask('t2') }
+      await gate
+      yield { type: 'result', result: { content: [{ type: 'text', text: 'ok' }] } }
+    })())
+
+    const { registered } = makeHarness({
+      tools: [{ name: 'slow', inputSchema: { type: 'object' }, execution: { taskSupport: 'optional' } } as Tool],
+      client: { experimental: { tasks: { callToolStream } }, callTool: vi.fn() },
+      serverConfig: { enableTasks: true },
+      taskStore,
+    })
+
+    const running = registered[0].execute({})
+    await vi.waitFor(() => expect(taskStore.list()).toHaveLength(1))
+    release()
+    await running
+
+    expect(finish.mock.calls.map(call => call[1]).sort()).toEqual(['t1', 't2'])
+    expect(taskStore.list()).toEqual([])
+  })
+
+  it('cancels the live task when the call is aborted', async () => {
+    const cancelTask = vi.fn(async () => ({ }))
+    const callToolStream = vi.fn((_params: unknown, _schema: unknown, options: { signal?: AbortSignal }) =>
+      (async function* () {
+        yield { type: 'taskCreated', task: makeTask('t1') }
+        await new Promise((_resolve, reject) => {
+          options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+      })())
+
+    const taskStore = new TaskStore()
+    const { registered } = makeHarness({
+      tools: [{ name: 'slow', inputSchema: { type: 'object' }, execution: { taskSupport: 'optional' } } as Tool],
+      client: { experimental: { tasks: { callToolStream, cancelTask } }, callTool: vi.fn() },
+      serverConfig: { enableTasks: true },
+      taskStore,
+    })
+
+    const controller = new AbortController()
+    const running = registered[0].execute({}, { signal: controller.signal })
+    // Wait until the task has actually been created before aborting.
+    await vi.waitFor(() => expect(taskStore.list()).toHaveLength(1))
+    controller.abort()
+
+    await expect(running).rejects.toThrow()
+    expect(cancelTask).toHaveBeenCalledWith('t1', expect.anything())
+  })
+
+  it('routes a reverse tool call through the task path too', async () => {
+    const callToolStream = vi.fn(() => yieldMessages(
+      { type: 'taskCreated', task: makeTask('t1') },
+      { type: 'result', result: { content: [{ type: 'text', text: 'via-task' }] } },
+    ))
+    const callTool = vi.fn()
+    const { manager, client } = makeHarness({
+      tools: [{ name: 'slow', inputSchema: { type: 'object' }, execution: { taskSupport: 'required' } } as Tool],
+      client: { experimental: { tasks: { callToolStream } }, callTool },
+      serverConfig: { enableTasks: true },
+    })
+
+    await manager.invokeTool({
+      serverName: 'srv',
+      client,
+      rawToolName: 'slow',
+      args: {},
+      enableTasks: true,
+      timeout: 30_000,
+    })
+
+    expect(callToolStream).toHaveBeenCalledTimes(1)
+    expect(callTool).not.toHaveBeenCalled()
   })
 })

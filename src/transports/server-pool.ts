@@ -1,5 +1,9 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js'
+import {
+  ElicitRequestSchema,
+  ElicitationCompleteNotificationSchema,
+  ToolListChangedNotificationSchema,
+} from '@modelcontextprotocol/sdk/types.js'
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge'
 import {
   UnauthorizedError,
@@ -10,12 +14,27 @@ import {
   type OAuthClientProvider,
 } from '@modelcontextprotocol/sdk/client/auth.js'
 import type { Context } from '@deepseek-ai/cordis'
-import { expandEnvVars, resolveToolCallTimeoutMs, type Config, type OAuthOptions, type ServerConfig } from '../config'
+import {
+  elicitationAllowsForm,
+  elicitationAllowsUrl,
+  expandEnvVars,
+  resolveOAuthGrantType,
+  resolveToolCallTimeoutMs,
+  type Config,
+  type OAuthOptions,
+  type ServerConfig,
+} from '../config'
 import type { ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
+import {
+  resolveHumanInteractionTimeout,
+  type ElicitationBroker,
+  type FormElicitationRequest,
+  type UrlElicitationRequest,
+} from '../elicitation-store'
 import { createStdioTransport, type ManagedStdio } from './subprocess'
 import { createRemoteTransport } from './remote'
 import { OAuthTokenStore } from './oauth-token-store'
-import { RemoteOAuthProvider } from './oauth-provider'
+import { ClientCredentialsOAuthProvider, RemoteOAuthProvider } from './oauth-provider'
 
 /** Replacement text for a redacted secret or a stripped URL query/fragment/userinfo. */
 const REDACTED = '[redacted]'
@@ -162,7 +181,13 @@ function secretValuesFor(serverConfig: ServerConfig, extra: string[] = []): stri
   const values = Object.values(expandEnvVars(dict, process.env, new Set(serverConfig.allowedVars)))
   if (serverConfig.transport !== 'stdio' && serverConfig.oauth && serverConfig.oauth !== true && serverConfig.oauth.clientSecret) {
     const expandedSecret = expandEnvVars({ secret: serverConfig.oauth.clientSecret }, process.env, new Set(serverConfig.allowedVars)).secret
-    if (expandedSecret) values.push(expandedSecret)
+    if (expandedSecret) {
+      values.push(expandedSecret)
+      // client_credentials authenticates with HTTP Basic, so a token-endpoint
+      // error can quote base64("clientId:clientSecret") instead of either part.
+      const clientId = serverConfig.oauth.clientId
+      if (clientId) values.push(Buffer.from(`${clientId}:${expandedSecret}`).toString('base64'))
+    }
   }
   return [...values, ...extra]
 }
@@ -189,8 +214,8 @@ export interface ResourceResponse {
  * secret fragment, or any secret-derived substring the redaction pass
  * doesn't recognize. `tools`, when present, carries only each tool's
  * `rawName`/`publicName`/`visibility`/`hasUi` — never `description` or
- * `inputSchema`. `oauth`, when present, carries only a coarse `state` —
- * never a token value.
+ * `inputSchema`. `oauth`, when present, carries only a coarse `state` and
+ * the configured grant type — never a token or secret value.
  */
 export interface ServerStatus {
   name: string
@@ -200,7 +225,7 @@ export interface ServerStatus {
   uiToolCount: number
   lastError?: string
   tools?: ToolSummary[]
-  oauth?: { state: 'unauthenticated' | 'authenticated' | 'expired' }
+  oauth?: { state: 'unauthenticated' | 'authenticated' | 'expired'; grantType: 'authorization_code' | 'client_credentials' }
 }
 
 export const MAX_TOOLS_PER_SERVER = 256
@@ -250,13 +275,16 @@ export class ServerPool {
   private lastErrors = new Map<string, string>()
   private oauthTokenStore = new OAuthTokenStore()
   private oauthProviders = new Map<string, RemoteOAuthProvider>()
+  private clientCredentialsProviders = new Map<string, ClientCredentialsOAuthProvider>()
   /** Set when a connect attempt against an oauth-enabled server's stored tokens throws `UnauthorizedError`; cleared on a successful connect or fresh tokens. Never holds a token value. */
   private oauthNeedsAuth = new Map<string, boolean>()
+  private elicitation?: ElicitationBroker
 
-  constructor(ctx: Context, config: Config, toolManager: ServerToolManager) {
+  constructor(ctx: Context, config: Config, toolManager: ServerToolManager, elicitation?: ElicitationBroker) {
     this.ctx = ctx
     this.config = config
     this.toolManager = toolManager
+    this.elicitation = elicitation
   }
 
   private initialSyncPromise: Promise<void> | null = null
@@ -303,18 +331,18 @@ export class ServerPool {
     const isAborted = () => signal?.aborted || this.lifecycleController.signal.aborted
     if (isAborted()) return
 
+    // A previous instance for this name may still hold pending elicitations;
+    // settle them now rather than leaving the old server's request hanging.
+    this.elicitation?.cancelServer(serverName)
+
     const client = new Client({
       name: 'dsh-mcp-apps',
       version: __PKG_VERSION__,
     }, {
-      capabilities: {
-        extensions: {
-          'io.modelcontextprotocol/ui': {
-            mimeTypes: [RESOURCE_MIME_TYPE],
-          },
-        },
-      },
+      capabilities: this.clientCapabilities(serverConfig),
     })
+
+    this.attachElicitationHandlers(serverName, serverConfig, client)
 
     let managedStdio: ManagedStdio | undefined
     let disposeTransport: () => Promise<void>
@@ -333,12 +361,13 @@ export class ServerPool {
       let authProvider: OAuthClientProvider | undefined
       if (serverConfig.oauth) {
         authProvider = this.getOrCreateOAuthProvider(serverName, serverConfig.oauth)
-        if (!this.oauthTokenStore.getTokens(serverName)) {
+        if (resolveOAuthGrantType(serverConfig.oauth) === 'authorization_code' && !this.oauthTokenStore.getTokens(serverName)) {
           // Not yet authenticated: don't attempt to connect (and don't let
           // the SDK's internal auth() perform a premature dynamic client
           // registration against an unset redirect origin) — wait for
           // `oauth/authorize` + `oauth/callback` to obtain a token and call
-          // `retryAuth`.
+          // `retryAuth`. A client_credentials server has no browser step at
+          // all, so it proceeds to connect and lets the SDK fetch a token.
           return
         }
       }
@@ -351,7 +380,15 @@ export class ServerPool {
         await remote.close().catch(() => void 0)
         await client.close().catch(() => void 0)
         if (err instanceof UnauthorizedError) {
+          // Recorded for every grant: a client_credentials server whose token
+          // exchange is rejected is just as unauthenticated as an interactive
+          // one whose token was revoked, and `servers/status` must not keep
+          // reporting `authenticated` for it.
           this.oauthNeedsAuth.set(serverName, true)
+          // No interactive recovery exists for machine-to-machine auth: a bad
+          // or unauthorized client_credentials exchange is a plain connect
+          // failure (surfaced through `lastErrors`), not "sign in here".
+          if (resolveOAuthGrantType(serverConfig.oauth) === 'client_credentials') throw err
           return
         }
         throw err
@@ -385,6 +422,71 @@ export class ServerPool {
 
     await this.refreshTools(serverName, client)
     this.lastErrors.delete(serverName)
+  }
+
+  /**
+   * The capabilities advertised for one connection. Elicitation is declared
+   * per configured policy — a denied mode is never advertised, so a
+   * conforming server will not even ask, and the SDK rejects the request if
+   * one arrives anyway.
+   */
+  private clientCapabilities(serverConfig: ServerConfig): NonNullable<ConstructorParameters<typeof Client>[1]>['capabilities'] {
+    const capabilities: NonNullable<ConstructorParameters<typeof Client>[1]>['capabilities'] = {
+      extensions: {
+        'io.modelcontextprotocol/ui': {
+          mimeTypes: [RESOURCE_MIME_TYPE],
+        },
+      },
+    }
+
+    const elicitation: Record<string, Record<string, never>> = {}
+    if (elicitationAllowsForm(serverConfig.elicitation)) elicitation.form = {}
+    if (elicitationAllowsUrl(serverConfig.elicitation)) elicitation.url = {}
+    if (Object.keys(elicitation).length > 0) {
+      capabilities.elicitation = elicitation
+    }
+
+    if (serverConfig.enableTasks) {
+      // Signals task awareness without claiming any task-augmented *incoming*
+      // request types: SDK 1.30 has no `tasks/update`, so the host cannot yet
+      // answer a task-augmented `elicitation/create` mid-flight. Declaring
+      // `requests: {}` makes a server that checks treat us as "tasks, but not
+      // for elicitation/sampling" instead of advertising support we lack.
+      capabilities.tasks = { requests: {} }
+    }
+
+    return capabilities
+  }
+
+  /**
+   * Routes this connection's `elicitation/create` requests into the host
+   * broker, and settles pending URL elicitations when the server reports the
+   * out-of-band flow finished (`notifications/elicitation/complete`).
+   */
+  private attachElicitationHandlers(serverName: string, serverConfig: ServerConfig, client: Client): void {
+    if (!this.elicitation) return
+    const broker = this.elicitation
+
+    const allowsForm = elicitationAllowsForm(serverConfig.elicitation)
+    const allowsUrl = elicitationAllowsUrl(serverConfig.elicitation)
+    if (!allowsForm && !allowsUrl) return
+
+    client.setRequestHandler(ElicitRequestSchema, async (request, extra) => {
+      const params = request.params
+      // `extra.signal` aborts when the server cancels this request (or the
+      // transport goes away), so a form the tool call no longer needs cannot
+      // sit on screen for the full timeout.
+      if ((params.mode ?? 'form') === 'url') {
+        return broker.requestUrl(serverName, params as unknown as UrlElicitationRequest, extra?.signal)
+      }
+      return broker.requestForm(serverName, params as unknown as FormElicitationRequest, extra?.signal)
+    })
+
+    if (allowsUrl) {
+      client.setNotificationHandler(ElicitationCompleteNotificationSchema, async notification => {
+        broker.complete(serverName, notification.params.elicitationId)
+      })
+    }
   }
 
   private async refreshTools(serverName: string, client: Client): Promise<void> {
@@ -440,6 +542,7 @@ export class ServerPool {
             : this.oauthNeedsAuth.get(name)
               ? 'expired' as const
               : 'authenticated' as const,
+          grantType: resolveOAuthGrantType(serverConfig.oauth),
         },
       }
     })
@@ -552,21 +655,25 @@ export class ServerPool {
       throw new Error(`MCP server "${serverName}" is not connected`)
     }
     const serverConfig = this.config.servers[serverName]
-    const timeout = resolveToolCallTimeoutMs(serverConfig, this.config.defaultTimeoutMs)
-    return instance.client.callTool(
-      {
-        name,
-        arguments: args ?? {},
-      },
-      undefined,
-      { timeout, signal }
-    )
+    // A reverse app call gets the same treatment as a model-facing one: the
+    // human-interaction timeout, and the task path when this server opted in
+    // and the tool supports tasks.
+    return this.toolManager.invokeTool({
+      serverName,
+      client: instance.client,
+      rawToolName: name,
+      args: args ?? {},
+      enableTasks: serverConfig?.enableTasks === true,
+      timeout: resolveHumanInteractionTimeout(serverConfig, this.config.defaultTimeoutMs),
+      signal,
+    })
   }
 
   private reconnectAttempts = new Map<string, number>()
   private reconnectTimers = new Map<string, NodeJS.Timeout>()
 
   handleServerClose(serverName: string): void {
+    this.elicitation?.cancelServer(serverName)
     this.toolManager.evictServer(serverName)
     this.servers.delete(serverName)
     this.scheduleReconnect(serverName)
@@ -629,23 +736,44 @@ export class ServerPool {
     this.reconnectTimers.set(serverName, timer)
   }
 
-  private getOrCreateOAuthProvider(serverName: string, options: true | OAuthOptions): RemoteOAuthProvider {
+  private getOrCreateOAuthProvider(serverName: string, options: true | OAuthOptions): OAuthClientProvider {
+    if (resolveOAuthGrantType(options) === 'client_credentials') {
+      let provider = this.clientCredentialsProviders.get(serverName)
+      if (!provider) {
+        const resolved = this.resolveOAuthOptions(serverName, options)
+        provider = new ClientCredentialsOAuthProvider(serverName, resolved, this.oauthTokenStore)
+        this.clientCredentialsProviders.set(serverName, provider)
+      }
+      return provider
+    }
+    return this.getOrCreateAuthorizationCodeProvider(serverName, options)
+  }
+
+  /** Expands `${VAR}` in a configured OAuth `clientSecret`, honouring the server's `allowedVars`. */
+  private resolveOAuthOptions(serverName: string, options: true | OAuthOptions): OAuthOptions {
+    if (options === true) return {}
+    if (!options.clientSecret) return options
+    const serverConfig = this.config.servers[serverName]
+    const allowed = new Set(serverConfig?.allowedVars)
+    const expandedSecret = expandEnvVars({ secret: options.clientSecret }, process.env, allowed).secret
+    return { ...options, clientSecret: expandedSecret }
+  }
+
+  private getOrCreateAuthorizationCodeProvider(serverName: string, options: true | OAuthOptions): RemoteOAuthProvider {
     let provider = this.oauthProviders.get(serverName)
     if (!provider) {
-      let resolvedOptions = options
-      if (options !== true && options.clientSecret) {
-        const serverConfig = this.config.servers[serverName]
-        const allowed = new Set(serverConfig?.allowedVars)
-        const expandedSecret = expandEnvVars({ secret: options.clientSecret }, process.env, allowed).secret
-        resolvedOptions = { ...options, clientSecret: expandedSecret }
-      }
-      provider = new RemoteOAuthProvider(serverName, resolvedOptions, this.config.externalUrl ?? '', this.oauthTokenStore)
+      provider = new RemoteOAuthProvider(
+        serverName,
+        this.resolveOAuthOptions(serverName, options),
+        this.config.externalUrl ?? '',
+        this.oauthTokenStore
+      )
       this.oauthProviders.set(serverName, provider)
     }
     return provider
   }
 
-  /** Extra redaction candidates for {@link sanitizeErrorMessage}: this server's current access/refresh token, if any, plus configured OAuth client secret. */
+  /** Extra redaction candidates for {@link sanitizeErrorMessage}: this server's current access/refresh token, if any, plus configured OAuth client secret (and its HTTP Basic form). */
   private oauthSecretCandidates(serverName: string): string[] {
     const candidates: string[] = []
     const tokens = this.oauthTokenStore.getTokens(serverName)
@@ -656,7 +784,11 @@ export class ServerPool {
     const serverConfig = this.config.servers[serverName]
     if (serverConfig && serverConfig.transport !== 'stdio' && serverConfig.oauth && serverConfig.oauth !== true && serverConfig.oauth.clientSecret) {
       const expandedSecret = expandEnvVars({ secret: serverConfig.oauth.clientSecret }, process.env, new Set(serverConfig.allowedVars)).secret
-      if (expandedSecret) candidates.push(expandedSecret)
+      if (expandedSecret) {
+        candidates.push(expandedSecret)
+        const clientId = serverConfig.oauth.clientId
+        if (clientId) candidates.push(Buffer.from(`${clientId}:${expandedSecret}`).toString('base64'))
+      }
     }
     return candidates
   }
@@ -701,13 +833,16 @@ export class ServerPool {
     if (!serverConfig || serverConfig.transport === 'stdio' || !serverConfig.oauth) {
       throw new Error(`Server "${serverName}" is not configured for OAuth`)
     }
+    if (resolveOAuthGrantType(serverConfig.oauth) === 'client_credentials') {
+      throw new Error(`Server "${serverName}" uses the client_credentials grant, which has no browser authorization step`)
+    }
     if (!this.config.externalUrl) {
       throw new Error('OAuth requires `externalUrl` to be configured on this plugin (see README.md#configure)')
     }
     const oauth = serverConfig.oauth
 
     return this.withOAuthLock(serverName, async () => {
-      const provider = this.getOrCreateOAuthProvider(serverName, oauth)
+      const provider = this.getOrCreateAuthorizationCodeProvider(serverName, oauth)
 
       const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await discoverOAuthServerInfo(serverConfig.url)
 
@@ -746,13 +881,16 @@ export class ServerPool {
     if (!serverConfig || serverConfig.transport === 'stdio' || !serverConfig.oauth) {
       throw new Error(`Server "${serverName}" is not configured for OAuth`)
     }
+    if (resolveOAuthGrantType(serverConfig.oauth) === 'client_credentials') {
+      throw new Error(`Server "${serverName}" uses the client_credentials grant, which has no authorization callback`)
+    }
 
     const pending = this.oauthTokenStore.getPendingVerifier(serverName, state)
     if (!pending) {
       throw new Error('No matching pending authorization for this state (it may have expired)')
     }
 
-    const provider = this.getOrCreateOAuthProvider(serverName, serverConfig.oauth)
+    const provider = this.getOrCreateAuthorizationCodeProvider(serverName, serverConfig.oauth)
     const clientInformation = await provider.clientInformation()
     if (!clientInformation) {
       throw new Error(`No OAuth client registered for server "${serverName}"`)
@@ -840,6 +978,7 @@ export class ServerPool {
       if (instance) {
         instance.client.onclose = undefined
         this.servers.delete(serverName)
+        this.elicitation?.cancelServer(serverName)
         this.toolManager.evictServer(serverName)
         try {
           await instance.client.close().catch(() => void 0)
@@ -851,6 +990,7 @@ export class ServerPool {
 
       this.oauthTokenStore.clear(serverName)
       this.oauthProviders.delete(serverName)
+      this.clientCredentialsProviders.delete(serverName)
       this.oauthNeedsAuth.delete(serverName)
       this.lastErrors.delete(serverName)
     })
@@ -867,6 +1007,7 @@ export class ServerPool {
     await Promise.allSettled(Array.from(this.startupTasks.values()))
 
     for (const [name, instance] of this.servers.entries()) {
+      this.elicitation?.cancelServer(name)
       try {
         await instance.client.close().catch(() => void 0)
         await instance.disposeTransport().catch(() => void 0)

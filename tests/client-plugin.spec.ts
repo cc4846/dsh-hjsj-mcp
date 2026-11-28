@@ -80,9 +80,10 @@ describe('client plugin discovery and tool view registration', () => {
     await vi.advanceTimersByTimeAsync(15_000)
 
     expect(call).toHaveBeenCalledTimes(4)
-    // +1 for the always-on, synchronous `plugins.detail.section` status
-    // section registration alongside the discovered tool view.
-    expect(fixture.register).toHaveBeenCalledTimes(2)
+    // +2 for the always-on, synchronous registrations made during `apply()`
+    // (`plugins.detail.section` status section and the `shell.overlay`
+    // elicitation prompt) alongside the discovered tool view.
+    expect(fixture.register).toHaveBeenCalledTimes(3)
     dispose()
   })
 
@@ -93,18 +94,19 @@ describe('client plugin discovery and tool view registration', () => {
       .mockResolvedValueOnce({ ok: true, value: [] })
     const fixture = makeContext(call)
     const dispose = apply(fixture.context as never)
-    // Baseline 1 is the always-on, synchronous `plugins.detail.section`
-    // status section registration; the tool view adds the 2nd.
-    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(2))
+    // Baseline 2 is the always-on, synchronous registrations made during
+    // `apply()` (`plugins.detail.section` status section and `shell.overlay`
+    // elicitation prompt); the tool view adds the 3rd.
+    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(3))
 
     fixture.reconnect()
-    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(4))
 
     expect(fixture.components.get('analytics_render_chart')).toBeDefined()
 
     fixture.reconnect()
     await vi.waitFor(() => expect(fixture.components.has('analytics_render_chart')).toBe(false))
-    expect(fixture.register).toHaveBeenCalledTimes(3)
+    expect(fixture.register).toHaveBeenCalledTimes(4)
     dispose()
   })
 
@@ -121,9 +123,9 @@ describe('client plugin discovery and tool view registration', () => {
     expect(call).toHaveBeenCalledTimes(1)
 
     resolveFirst({ ok: true, value: [] })
-    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(1))
-    // Baseline 1 is the status section; no tool view was registered here
-    // since the resolved list was empty.
+    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(2))
+    // Baseline 2 is the always-on registrations made during `apply()`; no
+    // tool view was registered here since the resolved list was empty.
     expect(call).toHaveBeenCalledTimes(2)
     dispose()
   })
@@ -143,10 +145,11 @@ describe('client plugin discovery and tool view registration', () => {
     await vi.advanceTimersByTimeAsync(15_000)
 
     expect(call).toHaveBeenCalledTimes(1)
-    // The only register() call is the always-on, synchronous
-    // `plugins.detail.section` status section registration made during
-    // `apply()`; the late-settling tool discovery must not add another.
-    expect(fixture.register).toHaveBeenCalledTimes(1)
+    // The only register() calls are the always-on, synchronous registrations
+    // made during `apply()` (`plugins.detail.section` status section and
+    // `shell.overlay` elicitation prompt); the late-settling tool discovery
+    // must not add another.
+    expect(fixture.register).toHaveBeenCalledTimes(2)
     expect(fixture.components.has('analytics_render_chart')).toBe(false)
   })
 

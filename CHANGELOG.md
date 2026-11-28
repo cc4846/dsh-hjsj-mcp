@@ -4,6 +4,40 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **MCP elicitation (`form` + `url`)**: a new host-wide `ElicitationBroker` (`src/elicitation-store.ts`) registers each connection's `elicitation/create` handler and `notifications/elicitation/complete` handler, validates form answers against the server's `requestedSchema` and URL targets against an https-only allowlist (loopback `http` excepted, embedded credentials rejected), and settles every pending request by human answer, server completion, a 5-minute timeout, or server disconnect/retry/plugin unload.
+- **`elicitation` (per server, default `'form'`)**: a `'deny' | 'form' | 'url' | 'all'` setting deciding which elicitation modes the client capability advertises. Forms are host-validated and local, so they default on; URL mode has to be opted into.
+- **`UrlElicitationRequired` (-32042) handling**: URL elicitations embedded in a tool error are surfaced through the same broker, and the tool call is retried exactly once after every listed URL is accepted (decline/timeout/not-allowed rethrows the original error). Covers both the model-facing tool path and app reverse tool calls.
+- **Host RPC + overlay**: `mcp-apps/elicitation/list` and `mcp-apps/elicitation/respond` endpoints plus an `elicitation/changed` host event, and a `shell.overlay` prompt (`src/client/ElicitationOverlay.tsx`) that renders schema-driven form fields (with defaults, enums, multi-select, format hints) or a URL consent card showing the target host/origin.
+- **Tests**: `tests/elicitation-store.spec.ts` (schema/content/URL validation, policy gating, timeout, disconnect, out-of-band retry), `tests/elicitation-overlay.spec.ts` (form defaults/submit/errors, URL consent, queue, Escape), and `tests/elicitation-integration.spec.ts`, which drives a real stdio MCP fixture through both modes end to end.
+- **README**: new "Elicitation Security Model" section and a config reference row for `elicitation`.
+- **MCP Tasks (experimental, opt-in)**: `enableTasks` (per server, default `false`) routes calls to tools that declare `execution.taskSupport: 'required' | 'optional'` through `client.experimental.tasks.callToolStream`, mirroring task id/status/statusMessage into a new `TaskStore` (`src/task-store.ts`). The host advertises `tasks: { requests: {} }` when enabled (task awareness, without claiming the task-augmented request types SDK 1.30 cannot yet answer), exposes `mcp-apps/tasks/list` + `mcp-apps/tasks/cancel` and a `tasks/changed` event, and shows running tasks with a Cancel action in the plugin status UI. A `required`-task tool fails with an actionable `enableTasks: true` error when tasks are off; task rows are removed when the call settles or the server disconnects.
+- **Tests**: `tests/task-store.spec.ts` and `tests/task-integration.spec.ts` (real stdio task fixture: required/optional/plain tools, cancel, and the tasks-disabled error), plus status-section coverage for the task count, status text and Cancel dispatch.
+- **README**: new "MCP Tasks" section and a config reference row for `enableTasks`.
+- **OAuth `client_credentials` grant (machine-to-machine)**: `oauth.grantType` (`'authorization_code'` default, or `'client_credentials'`). A `client_credentials` server authenticates with `clientId` + `clientSecret` (both required; `${VAR}` expansion honored and redacted like other secrets) through a new `ClientCredentialsOAuthProvider` that wraps the SDK's provider while persisting tokens in the existing `OAuthTokenStore`. It connects immediately with no stored token (the SDK fetches one on `401`) and needs no browser redirect, no `externalUrl`, and no authorization callback — `oauth/authorize` and `oauth/callback` reject that grant explicitly. `servers/status` now reports `oauth.grantType`, and the status UI shows a `client_credentials` badge in place of the Connect Account button.
+- **Tests**: `tests/oauth-client-credentials.spec.ts` covers the provider (no redirect URL, `grant_type=client_credentials`, `client_secret_basic`, token persistence/expiry, credential validation), a real `auth()` run against a local authorization server (token fetch without `externalUrl`, re-fetch on the next auth), pool wiring (connects without waiting for stored tokens, authorization_code still waits, authorize/callback rejected, secret expansion + redaction), and the status-UI badge.
+- **README**: `client_credentials` example plus updated `oauth` / `externalUrl` reference rows.
+
+### Fixed
+
+Adversarial-audit hardening of the elicitation, tasks, and `client_credentials` paths:
+
+- **Overlay state races**: the form is only reset when the shown request id changes (a poll returns a fresh schema object every 2s, which used to wipe in-progress typing and errors), and a list response that was in flight when a request was answered is discarded instead of re-inserting it.
+- **Timeouts vs. human latency**: a tool call on a server that may wait on a human (elicitation allowed, or `enableTasks: true`) now gets at least the 5-minute elicitation timeout instead of being aborted by `toolCallTimeoutMs` mid-form. Applies to model-facing and reverse app calls alike; aborting the call settles its pending elicitations (in-band via the request signal, out-of-band via the caller's).
+- **Elicitation schema hardening**: `__proto__`/`constructor`/`prototype` property names and response keys are refused, maps are null-prototype, responses are read with `Object.hasOwn`, every property field is type-checked and whitelisted instead of spread, malformed `oneOf`/`anyOf`/`items.anyOf` entries are skipped, and property count (64) and option-list length (256) are capped.
+- **`-32042` batches**: the whole batch is refused up front when it would exceed the pending cap, any non-accept answer cancels its siblings immediately, and the caller's abort signal is threaded through.
+- **Task-path parity**: task-augmented calls now also surface `UrlElicitationRequired` (and retry once), and a reverse app `tools/call` goes through the same task-aware path when the server opted in.
+- **Task lifecycle**: every task id the server reports is tracked and finished (a later status for a different id no longer leaks the original row), an aborted call best-effort cancels its live task, and `tasks/cancel` only reports `cancelled` after the server accepted it (restoring the previous state on failure, and rejecting a duplicate in-flight cancel).
+- **Text sanitization**: bidi overrides/isolates, the Arabic letter mark and C1 controls are stripped from elicitation prompts/schema text and task status messages (`src/text-safety.ts`), so server text cannot spoof what the human reads.
+- **OAuth error hygiene**: `base64(clientId:clientSecret)` (the HTTP Basic credential a `client_credentials` token request uses) is now redacted from connect/refresh errors, and a `client_credentials` server whose token exchange is rejected reports `expired` instead of staying `authenticated`.
+- **Validation parity**: `date-time` requires RFC 3339 and the overlay serializes `datetime-local` values to it, whitespace-only inputs are treated as empty rather than `0`, options-only properties behave as implicit string enums, an unrenderable schema is answered with `cancel`, and URL elicitations need a non-empty `elicitationId` (empty completion notifications are ignored).
+- **Status UI freshness**: the section polls server/task state while mounted and re-reads it immediately after Cancel / Disconnect / Retry.
+- **Accessibility**: URL-mode prompts focus the dialog itself (Escape always reaches it), and a multi-select as the first field focuses its first checkbox.
+- **Docs**: README documents that `elicitation/*` and `tasks/*` share the host-local `/api` trust boundary with `servers/status`, `servers/retry`, and `oauth/*` (no separate host-UI capability token yet).
+
 ## [0.2.6] - 2026-11-05
 
 ### Added

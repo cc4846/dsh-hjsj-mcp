@@ -4,6 +4,7 @@ import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { McpAppToolView, type UiToolInfo } from './McpAppToolView'
 import { McpAppsStatusSection } from './McpAppsStatusSection'
+import { ElicitationOverlay } from './ElicitationOverlay'
 
 export const inject = ['connection', 'slots']
 
@@ -158,6 +159,18 @@ export function apply(ctx: ClientContext) {
       })
     })
   }, 'mcp-apps: plugins.detail.section')
+
+  // Host-wide elicitation prompt. `shell.overlay` is declared by DSH's shell,
+  // not by a package this plugin depends on, so `slots.inject` simply never
+  // fires on a shell that does not declare it (the same pattern the plugin
+  // manager uses for its refresh toast).
+  ctx.effect(() => {
+    return ctx.slots.inject('shell.overlay', () => {
+      return ctx.slots.register({ name: 'shell.overlay', id: 'mcp-apps-elicitation' }, () => (
+        <ElicitationOverlay connection={connection} on={ctx.on} />
+      ))
+    })
+  }, 'mcp-apps: shell.overlay')
 
   // Host-pushed ui-tools/changed event and connection reset listeners, on
   // top of the generation-subscribe + interval poll above, for a faster

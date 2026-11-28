@@ -24,6 +24,8 @@ MCP servers can return more than text: the [MCP Apps](https://github.com/modelco
 - Every app runs sandboxed in an iframe with an auto-generated Content Security Policy — no `allow-same-origin`, no ambient access to the host page.
 - Connects to any MCP server over stdio, SSE, or Streamable HTTP, with automatic reconnect.
 - Apps can call back into host tools (e.g. a "Refresh Data" button), off by default and configurable per server (`deny` / `approve` / `allow`).
+- Answers MCP elicitation: `form` requests render as schema-driven fields in a shell overlay, `url` requests show the target host and require an explicit click before a link opens (per server `elicitation: 'deny' | 'form' | 'url' | 'all'`).
+- Supports the experimental MCP Tasks extension (opt-in per server, `enableTasks: true`): task-augmented tool calls stream their status into the plugin's status UI with a Cancel action instead of blocking one request.
 - Rendered apps carry an `Interactive App` badge and resist DSH's auto-collapse behavior, so they don't fold away when the model finishes streaming.
 - Handles secrets safely: `${VAR}` expansion for env vars and headers blocks DSH-internal and secret-shaped variable names unless you explicitly allow them.
 - Registers host-side MCP tools (without the iframe UI) on headless DSH hosts too: the plugin's `inject` list (`tools`, `connection`) has no hard `webServer` requirement, so tool calls still work even where there's no browser to render into.
@@ -118,6 +120,22 @@ The plugin is already loaded with an empty `servers: {}` by the bundle patch abo
           scopes: [read, write]
 ```
 
+Machine-to-machine servers use the `client_credentials` grant instead — no browser, no `externalUrl`, no authorization callback:
+
+```yaml
+      my-m2m-server:
+        transport: streamable-http
+        url: 'https://your-mcp-server.example.com/mcp'
+        allowedVars: [M2M_CLIENT_SECRET]   # secret-shaped names need allow-listing
+        oauth:
+          grantType: client_credentials
+          clientId: 'my-client-id'
+          clientSecret: '${M2M_CLIENT_SECRET}'
+          scopes: [reporting]
+```
+
+The host requests a token from the discovered authorization server with `client_secret_basic` (no user agent involved), persists it in the same per-server file as the authorization-code flow, and re-fetches automatically whenever the resource server answers `401`. `clientId` and `clientSecret` are both required for this grant; a `${VAR}` that expands to an empty string counts as missing. The status UI shows a `client_credentials` badge instead of a Connect Account button.
+
 Tokens (and any dynamically registered client) are stored per server in `~/.dsh/mcp-apps/oauth/<server-name>.json` (plaintext, `0600`/`0700` permissions — the same access-controlled-not-encrypted trust model this plugin already applies to `headers`/`env` secrets).
 
 A patch **replaces the targeted row's whole `config`** — it doesn't merge — so restate every key you want (including `defaultTimeoutMs` and every server, not just the one you're adding or changing).
@@ -198,13 +216,38 @@ Rendered apps can submit form content into the agent conversation (`ui/message`,
 
 Note: the `approve` flow needs an approval answerer (all interactive DSH profiles have one). On a profile without one, set `allowAppMessages: 'allow'` (with the bounds above) or `'deny'`.
 
+## Elicitation Security Model
+
+MCP servers can ask the human for input mid-call (`elicitation/create`). That path is governed per server:
+
+- **`elicitation` (per server, default `'form'`)**: `'deny' | 'form' | 'url' | 'all'`. The capability is only advertised for the modes the policy allows, so `'deny'` and `'form'` never even offer URL elicitation to the server; a request for a non-advertised mode is answered with `cancel`.
+- **Form mode** renders the server's `requestedSchema` (`string` with `email`/`uri`/`date`/`date-time`, `number`/`integer`, `boolean`, single- and multi-select enums, `default` prefill) in a shell overlay pinned above the chat, with Submit / Decline / Cancel. The response is validated against that schema host-side — required fields, types, enum membership, lengths, numeric bounds — and unknown fields are rejected, so only conforming content reaches the server.
+- **URL mode** shows the requesting server, its message, and the target host/origin, and only opens the link after an explicit "Open link & continue" (new tab, `noopener,noreferrer`). Only `https:` URLs are accepted (plus `http:` on loopback hosts), and URLs embedding credentials are rejected.
+- **`-32042` (`UrlElicitationRequired`) tool errors** — a server's request for an out-of-band URL flow — surface through the same overlay; the tool call is retried exactly once after every listed URL is accepted, and the original error is rethrown on decline, timeout, or when the server's policy does not allow URL elicitation.
+- **Never left hanging**: pending requests are settled by the human, by the server's `notifications/elicitation/complete`, by a 5-minute timeout, or by that server disconnecting/being retried/plugin unload — each settles as `cancel` where no human answer exists. Because a form can legitimately take minutes, a tool call that may wait on a human gets at least that 5-minute timeout instead of `toolCallTimeoutMs`. Server-authored message and schema text is control/bidi-character-stripped and length-bounded before it reaches the browser (property count and option lists are capped too), and at most 32 requests may be outstanding at once.
+
+Note: the prompt is mounted in DSH's `shell.overlay` slot. On a shell that does not declare that slot nothing is rendered, and outstanding requests simply time out.
+
+### Host UI RPC trust boundary
+
+`mcp-apps/elicitation/list`, `mcp-apps/elicitation/respond`, `mcp-apps/tasks/list`, and `mcp-apps/tasks/cancel` share the same host-local `/api` trust boundary as the pre-existing `servers/status`, `servers/retry`, and `oauth/*` endpoints: they are served by the DSH host, reachable only from the host's own browser session, and gated by DSH's `Sec-Fetch-Site` check (which rejects cross-site requests) plus the connection route's owner-peer rule. None of them carries a separate host-UI capability token yet, and none requires an app session token — the same deliberate choice `servers/status` already makes. They expose only bounded, sanitized, server-authored display data (prompt text, form schemas, task status) and never tool arguments, results, secrets, or config. If a future DSH release adds a host-UI capability token, this is the surface that should adopt it.
+
+## MCP Tasks (experimental, opt-in)
+
+Servers can mark a tool as long-running (`execution.taskSupport: 'required' | 'optional'`). With `enableTasks: true` on that server, such a call is made through the SDK's experimental tasks API (`client.experimental.tasks.callToolStream`): the host advertises task awareness, streams the server's task status, and lists the in-flight task in the plugin's status UI with a **Cancel** action.
+
+- **Off by default.** A tool that *requires* task-based execution fails with an actionable error (`set enableTasks: true for that server`) rather than a cryptic protocol rejection. `'optional'` tools simply run inline when tasks are off.
+- **Cancel** goes through `tasks/cancel`; the row stops offering Cancel while the round-trip is in flight, and only reports `cancelled` once the server accepted it (a failed cancellation restores the previous status and surfaces the error).
+- **Cleanup**: every task id the server reports for a call is tracked and removed when the call settles (result, error, cancellation); an aborted call best-effort cancels its live task so it is not orphaned server-side, and every task for a server is dropped when that server disconnects or is retried.
+- **Not yet supported**: task-augmented `elicitation/create` mid-flight (the `2026-07-28` `tasks/update` path). The client capability deliberately declares no task-augmented request types, so a server will not wait on input this host cannot deliver.
+
 ## Configuration Reference
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `servers` | `Record<string, ServerConfig>` | `{}` | Map of server identifiers to transport configs. Names cannot contain `__` or end with `_`. |
 | `defaultTimeoutMs` | `number` | `30000` | Fallback timeout in ms for tool calls (must be `>= 1`). |
-| `externalUrl` | `string` | — | This DSH host's own externally reachable base URL (`http(s)://...`), used to build the OAuth `redirect_uri` for any `servers.<id>.oauth`-enabled server. Required if any server has `oauth` set; never derived from an inbound request. |
+| `externalUrl` | `string` | — | This DSH host's own externally reachable base URL (`http(s)://...`), used to build the OAuth `redirect_uri` for any `servers.<id>.oauth`-enabled server using the `authorization_code` grant. Required for those servers; never derived from an inbound request. Not needed for `grantType: client_credentials`. |
 | `servers.<id>.transport` | `'stdio' \| 'sse' \| 'streamable-http'` | *(Required)* | Transport mechanism. Only transports defined by the MCP specification are supported: `stdio`, `streamable-http`, and `sse` (deprecated upstream, kept for older servers). |
 | `servers.<id>.command` | `string` | — | Executable binary path (for `stdio`). |
 | `servers.<id>.args` | `string[]` | `[]` | Command arguments (for `stdio`). |
@@ -216,10 +259,12 @@ Note: the `approve` flow needs an approval answerer (all interactive DSH profile
 | `servers.<id>.reconnectOptions` | `{ maxRetries?, initialDelayMs?, maxDelayMs?, backoffFactor? }` | `{5, 1000, 30000, 1.5}` | Exponential-backoff reconnect tuning, applied on `stdio` and remote (`sse`, `streamable-http`) transports. |
 | `servers.<id>.allowAppToolCalls` | `'deny' \| 'approve' \| 'allow' \| boolean` | `false` (`'deny'`) | Reverse tool-call policy — see [Reverse Tool-Call Security Model](#reverse-tool-call-security-model). |
 | `servers.<id>.allowAppMessages` | `'deny' \| 'approve' \| 'allow' \| boolean` | `'approve'` | Form-submission (`ui/message`) policy — see [App Message (ui/message) Security Model](#app-message-uimessage-security-model). |
+| `servers.<id>.elicitation` | `'deny' \| 'form' \| 'url' \| 'all'` | `'form'` | Which MCP elicitation modes this server may use — see [Elicitation Security Model](#elicitation-security-model). |
+| `servers.<id>.enableTasks` | `boolean` | `false` | Opt in to the experimental MCP Tasks extension — see [MCP Tasks](#mcp-tasks-experimental-opt-in). |
 | `servers.<id>.allowedPermissions` | `string[]` | `[]` | Allowlist for `camera`, `microphone`, and `geolocation` iframe permissions requested by a resource's UI metadata; all three are denied unless explicitly listed here. Other permission keys pass through unfiltered into the iframe's `allow` attribute. |
 | `servers.<id>.allowedVars` | `string[]` | `[]` | Env var names this server may read via `${VAR}` expansion (in `env` or `headers`) despite being `DSH_*`-prefixed, secret-shaped (`KEY`/`PASSWORD`/`SECRET`/`TOKEN`), or an agent socket (`SSH_AUTH_SOCK`, `GPG_AGENT_INFO`), which are blocked by default. E.g. `allowedVars: ['API_TOKEN']` lets `headers: { Authorization: 'Bearer ${API_TOKEN}' }` resolve (for `stdio`, `sse`, `streamable-http`). |
 | `servers.<id>.maxMessageBytes` | `number` | `16777216` (16MB) | Maximum size in bytes of a single incoming message (for `stdio`, `sse`, `streamable-http`; must be `>= 1`). For `stdio` this is the bytes buffered since the last newline (one JSON-RPC line); for remote transports it caps each individual SSE event or response body (not the total stream lifetime) via a byte-counting wrapper around `fetch`. Protects against a malicious or misbehaving MCP server exhausting host memory. |
-| `servers.<id>.oauth` | `true \| { clientId?, clientSecret?, scopes?: string[] }` | — | Enables native OAuth for this server (for `sse`, `streamable-http` only). `true` uses dynamic client registration; an object statically configures a client ID/secret/scopes instead. `clientSecret` is treated as a secret like `headers` values. Tokens are stored in `~/.dsh/mcp-apps/oauth/<server-name>.json`. |
+| `servers.<id>.oauth` | `true \| { grantType?, clientId?, clientSecret?, scopes?: string[] }` | — | Enables native OAuth for this server (for `sse`, `streamable-http` only). `true` uses dynamic client registration; an object statically configures a client ID/secret/scopes instead. `grantType` is `authorization_code` (default, browser redirect + PKCE) or `client_credentials` (machine-to-machine; requires `clientId` + `clientSecret`, needs no `externalUrl`, no browser step). `clientSecret` supports `${VAR}` expansion and is treated as a secret like `headers` values. Tokens are stored in `~/.dsh/mcp-apps/oauth/<server-name>.json`. |
 
 `${VAR}` / `${VAR:-default}` expansion only applies to `env` and `headers` values — not to `url`, `args`, or `cwd`. `$$` is an escaped literal `$`. A default value cannot itself contain a nested `${...}` expansion (e.g. `${MISSING:-${PORT}}` is taken literally, not expanded recursively).
 

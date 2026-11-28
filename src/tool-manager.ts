@@ -1,9 +1,11 @@
 import crypto from 'node:crypto'
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import type { Tool } from '@modelcontextprotocol/sdk/types.js'
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 import { getToolUiResourceUri, isToolVisibilityModelOnly, isToolVisibilityAppOnly } from '@modelcontextprotocol/ext-apps/app-bridge'
 import type { AppSessionStore, AgentSessionId, ToolCallIdentifier } from './session-store'
-import { resolveToolCallTimeoutMs, type ServerConfig } from './config'
+import type { ServerConfig } from './config'
+import { callWithUrlElicitations, resolveHumanInteractionTimeout, type ElicitationBroker } from './elicitation-store'
+import type { TaskStore } from './task-store'
 
 const MAX_PUBLIC_NAME_LENGTH = 64
 const INVALID_NAME_CHARS = /[^A-Za-z0-9_-]/g
@@ -49,6 +51,9 @@ export function computeToolFingerprint(tool: Tool, resourceUri?: string): string
     description: tool.description ?? '',
     parameters: tool.inputSchema ?? {},
     resourceUri: resourceUri ?? '',
+    // A tool flipping between `forbidden`/`optional`/`required` changes how
+    // the host must call it, so it has to re-register like any other change.
+    taskSupport: tool.execution?.taskSupport ?? '',
   })
   return crypto.createHash('sha256').update(content).digest('hex')
 }
@@ -63,20 +68,28 @@ export class ServerToolManager {
   private toolCounts = new Map<string, number>()
   /** Name/visibility/hasUi summary of every tool seen for a server in its last sync, for `getToolSummaries`. Cleared on eviction, alongside `toolCounts`. */
   private toolSummaries = new Map<string, ToolSummary[]>()
+  /** Raw tool descriptors from the last sync, keyed by server then raw name — lets a reverse app call reuse the same task-aware execution path. Cleared on eviction. */
+  private rawTools = new Map<string, Map<string, Tool>>()
 
   private onUiToolsChanged?: () => void
   private defaultTimeoutMs?: number
+  private elicitation?: ElicitationBroker
+  private taskStore?: TaskStore
 
   constructor(
     toolsService: ToolsService,
     sessionStore: AppSessionStore,
     onUiToolsChanged?: () => void,
-    defaultTimeoutMs?: number
+    defaultTimeoutMs?: number,
+    elicitation?: ElicitationBroker,
+    taskStore?: TaskStore
   ) {
     this.toolsService = toolsService
     this.sessionStore = sessionStore
     this.onUiToolsChanged = onUiToolsChanged
     this.defaultTimeoutMs = defaultTimeoutMs
+    this.elicitation = elicitation
+    this.taskStore = taskStore
   }
 
   syncServerTools(serverName: string, client: Client, tools: Tool[], serverConfig?: ServerConfig): void {
@@ -85,6 +98,7 @@ export class ServerToolManager {
     const nextServerDisposers = new Map<string, () => void>()
     const nextServerFingerprints = new Map<string, string>()
     const nextServerUiTools = new Map<string, UiToolDescriptor>()
+    const nextServerRawTools = new Map<string, Tool>()
 
     const otherRegisteredPublicNames = new Set<string>()
     for (const [srv, serverDisposers] of this.disposers.entries()) {
@@ -151,6 +165,9 @@ export class ServerToolManager {
             visibility,
             hasUi: Boolean(resourceUri),
           })
+          // Kept for every tool (app-only included) so a reverse app call can
+          // consult `execution.taskSupport` without re-listing tools.
+          nextServerRawTools.set(tool.name, tool)
 
           // App-only tools must not be registered with the LLM in ctx.tools
           if (isAppOnly) {
@@ -218,11 +235,20 @@ export class ServerToolManager {
             },
             execute: async (args: unknown, exec?: { agent?: { id?: AgentSessionId }; rootCallId?: ToolCallIdentifier; callId?: ToolCallIdentifier; signal?: AbortSignal }) => {
               const argumentsValue = typeof args === 'object' && args !== null && !Array.isArray(args) ? args : {}
-              const timeout = resolveToolCallTimeoutMs(serverConfig, this.defaultTimeoutMs)
-              const result = await client.callTool({
-                name: tool.name,
-                arguments: argumentsValue as Record<string, unknown>,
-              }, undefined, { signal: exec?.signal, timeout })
+              // A call that may block on a human (elicitation form, URL
+              // consent, or a task sitting in `input_required`) gets at least
+              // the broker's own timeout, not the much shorter default.
+              const timeout = resolveHumanInteractionTimeout(serverConfig, this.defaultTimeoutMs)
+              const result = await this.callToolForServer({
+                serverName,
+                client,
+                tool,
+                publicName,
+                enableTasks: serverConfig?.enableTasks === true,
+                args: argumentsValue as Record<string, unknown>,
+                signal: exec?.signal,
+                timeout,
+              })
               if (result.isError) {
                 throw new Error(extractText(result.content, tool.name) || `Tool "${tool.name}" failed`)
               }
@@ -278,6 +304,7 @@ export class ServerToolManager {
 
       this.disposers.set(serverName, nextServerDisposers)
       this.fingerprints.set(serverName, nextServerFingerprints)
+      this.rawTools.set(serverName, nextServerRawTools)
       this.toolCounts.set(serverName, nextServerToolCount)
       this.toolSummaries.set(serverName, nextServerToolSummaries)
       this.onUiToolsChanged?.()
@@ -285,6 +312,7 @@ export class ServerToolManager {
   }
 
   evictServer(serverName: string): void {
+    this.taskStore?.removeServer(serverName)
     const serverDisposers = this.disposers.get(serverName)
     if (serverDisposers) {
       for (const [, dispose] of serverDisposers.entries()) {
@@ -297,6 +325,7 @@ export class ServerToolManager {
       this.disposers.delete(serverName)
       this.fingerprints.delete(serverName)
     }
+    this.rawTools.delete(serverName)
     this.toolCounts.delete(serverName)
     this.toolSummaries.delete(serverName)
     for (const [pubName, descriptor] of this.uiTools.entries()) {
@@ -308,17 +337,170 @@ export class ServerToolManager {
   }
 
   disposeAll(): void {
+    this.taskStore?.dispose()
     for (const [serverName] of this.disposers.entries()) {
       this.evictServer(serverName)
     }
     this.uiTools.clear()
     this.fingerprints.clear()
+    this.rawTools.clear()
     this.toolCounts.clear()
     this.toolSummaries.clear()
   }
 
   getUiToolsSnapshot(): UiToolDescriptor[] {
     return Array.from(this.uiTools.values())
+  }
+
+  /**
+   * Executes a tool call on behalf of a reverse app `tools/call`, using the
+   * same task-aware, elicitation-aware path the model-facing tools use. The
+   * raw tool descriptor (and therefore its `execution.taskSupport`) comes
+   * from the last sync; an unknown name is called as a plain tool.
+   */
+  async invokeTool(options: {
+    serverName: string
+    client: Client
+    rawToolName: string
+    args: Record<string, unknown>
+    enableTasks: boolean
+    timeout: number
+    signal?: AbortSignal
+  }): Promise<CallToolResult> {
+    const tool = this.rawTools.get(options.serverName)?.get(options.rawToolName)
+      ?? { name: options.rawToolName, inputSchema: { type: 'object' as const } }
+
+    return this.callToolForServer({
+      serverName: options.serverName,
+      client: options.client,
+      tool,
+      publicName: publicToolName(options.serverName, options.rawToolName),
+      enableTasks: options.enableTasks,
+      args: options.args,
+      signal: options.signal,
+      timeout: options.timeout,
+    })
+  }
+
+  /**
+   * Calls one tool, choosing between a plain `tools/call` and the
+   * experimental task-augmented stream.
+   *
+   * A tool that declares `execution.taskSupport: 'required'` cannot be called
+   * without a task, so it fails with an actionable message unless this server
+   * opted in via `enableTasks`. `'optional'` tools use the plain path
+   * otherwise. When tasks are in play, every task id the server reports is
+   * mirrored into {@link TaskStore} (status rows + Cancel), all of them are
+   * removed once the call settles, and an aborted call best-effort cancels the
+   * live task so it is not orphaned server-side.
+   *
+   * Both paths surface `UrlElicitationRequired` (-32042) URLs through the
+   * broker and retry once, and both honour the caller's abort signal.
+   */
+  private async callToolForServer(options: {
+    serverName: string
+    client: Client
+    tool: Tool
+    publicName: string
+    enableTasks: boolean
+    args: Record<string, unknown>
+    signal?: AbortSignal
+    timeout: number
+  }): Promise<CallToolResult> {
+    const { serverName, client, tool, publicName, enableTasks, args, signal, timeout } = options
+    const taskSupport = tool.execution?.taskSupport
+
+    if (taskSupport === 'required' && !enableTasks) {
+      throw new Error(
+        `Tool "${tool.name}" on server "${serverName}" requires task-based execution; set enableTasks: true for that server`
+      )
+    }
+
+    const useTasks = enableTasks && (taskSupport === 'required' || taskSupport === 'optional')
+    if (!useTasks) {
+      // The SDK declares `callTool`'s return as the union of both supported
+      // result schemas (the call passes no explicit `resultSchema`), so narrow
+      // it back to the non-deprecated shape here.
+      const plain = await callWithUrlElicitations(this.elicitation, serverName, () => client.callTool({
+        name: tool.name,
+        arguments: args,
+      }, undefined, { signal, timeout }), signal)
+      return plain as CallToolResult
+    }
+
+    // Every task id the server reports for this call. `taskStatus` messages
+    // are not trusted to repeat the id `taskCreated` reported, so all of them
+    // are tracked and all of them are cleaned up.
+    const taskIds = new Set<string>()
+    let result: CallToolResult | undefined
+
+    const cancelTrackedTasks = () => {
+      for (const taskId of taskIds) {
+        client.experimental.tasks.cancelTask(taskId, { timeout }).catch(() => void 0)
+      }
+    }
+
+    const onAbort = () => cancelTrackedTasks()
+    signal?.addEventListener('abort', onAbort, { once: true })
+
+    try {
+      const runTaskCall = async (): Promise<CallToolResult> => {
+        const stream = client.experimental.tasks.callToolStream(
+          { name: tool.name, arguments: args },
+          undefined,
+          { signal, timeout }
+        )
+
+        let streamed: CallToolResult | undefined
+        for await (const message of stream) {
+          switch (message.type) {
+            case 'taskCreated': {
+              const createdTaskId = message.task.taskId
+              taskIds.add(createdTaskId)
+              this.taskStore?.register({
+                taskId: createdTaskId,
+                serverName,
+                toolName: publicName,
+                rawToolName: tool.name,
+                status: message.task.status,
+                statusMessage: message.task.statusMessage,
+                createdAt: message.task.createdAt,
+                cancel: async () => {
+                  await client.experimental.tasks.cancelTask(createdTaskId, { timeout })
+                },
+              })
+              break
+            }
+            case 'taskStatus': {
+              const statusTaskId = message.task.taskId
+              taskIds.add(statusTaskId)
+              this.taskStore?.update(serverName, statusTaskId, message.task.status, message.task.statusMessage)
+              break
+            }
+            case 'result':
+              streamed = message.result as CallToolResult
+              break
+            case 'error':
+              throw message.error
+          }
+        }
+        if (!streamed) {
+          throw new Error(`Tool "${tool.name}" produced no result`)
+        }
+        return streamed
+      }
+
+      // Task calls can also answer with `UrlElicitationRequired`; surfacing
+      // those URLs (and retrying once) must work the same way it does inline.
+      result = await callWithUrlElicitations(this.elicitation, serverName, runTaskCall, signal)
+    } finally {
+      signal?.removeEventListener('abort', onAbort)
+      for (const taskId of taskIds) {
+        this.taskStore?.finish(serverName, taskId)
+      }
+    }
+
+    return result
   }
 
   /**

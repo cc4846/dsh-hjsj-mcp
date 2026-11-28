@@ -46,21 +46,40 @@ describe('ServerPool Lifecycle', () => {
     expect((pool as any).servers.size).toBe(0)
   })
 
-  it('forwards timeout and signal into client.callTool', async () => {
+  it('forwards timeout and signal into the tool manager call for a reverse app call', async () => {
     const mockClient = { callTool: vi.fn().mockResolvedValue({ content: [] }) }
+    const invokeTool = vi.fn().mockResolvedValue({ content: [] })
     const pool = new ServerPool({} as any, {
-      servers: { srv: { transport: 'stdio', command: 'cmd', toolCallTimeoutMs: 5000 } },
-    }, { getUiToolsSnapshot: () => [] } as any)
+      servers: { srv: { transport: 'stdio', command: 'cmd', toolCallTimeoutMs: 5000, elicitation: 'deny' } },
+    }, { getUiToolsSnapshot: () => [], invokeTool } as any)
     ;(pool as any).servers.set('srv', { client: mockClient, disposeTransport: vi.fn() })
 
     const controller = new AbortController()
     await pool.callTool('srv', 'test_tool', { a: 1 }, controller.signal)
 
-    expect(mockClient.callTool).toHaveBeenCalledWith(
-      { name: 'test_tool', arguments: { a: 1 } },
-      undefined,
-      { timeout: 5000, signal: controller.signal }
-    )
+    expect(invokeTool).toHaveBeenCalledWith({
+      serverName: 'srv',
+      client: mockClient,
+      rawToolName: 'test_tool',
+      args: { a: 1 },
+      enableTasks: false,
+      timeout: 5000,
+      signal: controller.signal,
+    })
+  })
+
+  it('raises a reverse app call timeout when the server may wait on a human', async () => {
+    const invokeTool = vi.fn().mockResolvedValue({ content: [] })
+    const pool = new ServerPool({} as any, {
+      servers: { srv: { transport: 'stdio', command: 'cmd', toolCallTimeoutMs: 5000 } },
+    }, { getUiToolsSnapshot: () => [], invokeTool } as any)
+    ;(pool as any).servers.set('srv', { client: { callTool: vi.fn() }, disposeTransport: vi.fn() })
+
+    await pool.callTool('srv', 'test_tool', {})
+
+    // Default elicitation policy is 'form': the SDK request must not be cut
+    // off after 5s while a 5-minute form is still open.
+    expect(invokeTool).toHaveBeenCalledWith(expect.objectContaining({ timeout: 300_000 }))
   })
 
   it('evicts server tools on close and schedules reconnection with backoff', async () => {
