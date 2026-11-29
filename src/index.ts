@@ -7,6 +7,8 @@ import type { ApprovalService, ApprovalOutcome } from '@deepseek-ai/dsh-user-app
 import { Config, normalizeAppMessagesSetting } from './config'
 import { validateAppMessageContent, appMessageProvenancePrefix, sanitizeProvenanceName } from './app-message'
 import { APP_MESSAGE_WINDOW_MS, MAX_APP_MESSAGES_PER_WINDOW } from './constants'
+import { ElicitationBroker } from './elicitation-store'
+import { TaskStore } from './task-store'
 import { AppSessionStore } from './session-store'
 import { ServerToolManager, type ToolsService } from './tool-manager'
 import { ServerPool } from './transports/server-pool'
@@ -18,6 +20,8 @@ export { Config }
 declare module '@deepseek-ai/cordis' {
   interface Events {
     'ui-tools/changed': () => void
+    'elicitation/changed': () => void
+    'tasks/changed': () => void
   }
   interface Context {
     tools: ToolsService
@@ -54,8 +58,27 @@ export function apply(ctx: Context, config: Config) {
       // Ignored
     }
   }
-  const toolManager = new ServerToolManager(ctx.tools, sessionStore, notifyUiToolsChanged, config.defaultTimeoutMs)
-  const pool = new ServerPool(ctx, config, toolManager)
+  const notifyElicitationChanged = () => {
+    try {
+      ctx.emit('elicitation/changed')
+    } catch {
+      // Ignored
+    }
+  }
+  const notifyTasksChanged = () => {
+    try {
+      ctx.emit('tasks/changed')
+    } catch {
+      // Ignored
+    }
+  }
+  const elicitationBroker = new ElicitationBroker({
+    policyFor: serverName => config.servers[serverName]?.elicitation,
+    onChanged: notifyElicitationChanged,
+  })
+  const taskStore = new TaskStore({ onChanged: notifyTasksChanged })
+  const toolManager = new ServerToolManager(ctx.tools, sessionStore, notifyUiToolsChanged, config.defaultTimeoutMs, elicitationBroker, taskStore)
+  const pool = new ServerPool(ctx, config, toolManager, elicitationBroker)
 
   // Single coordinated effect: manages RPC routing, server lifecycle, and in-flight draining
   ctx.effect(() => {
@@ -316,6 +339,48 @@ export function apply(ctx: Context, config: Config) {
               }
             }
 
+            case 'elicitation/list': {
+              // Read-only, no session token: a pending elicitation is a
+              // host-wide prompt the human must answer, and its snapshot is
+              // bounded/sanitized before it leaves the broker (see
+              // PendingElicitationSnapshot).
+              return { ok: true as const, value: elicitationBroker.list() }
+            }
+
+            case 'elicitation/respond': {
+              const requestId = typeof params.requestId === 'string' ? params.requestId : undefined
+              if (!requestId) return failure('bad-request', 'Missing requestId parameter')
+              const action = params.action
+              if (action !== 'accept' && action !== 'decline' && action !== 'cancel') {
+                return failure('bad-request', 'Invalid elicitation action')
+              }
+              try {
+                elicitationBroker.respond(requestId, action, params.content)
+                return { ok: true as const, value: { resolved: true } }
+              } catch (err) {
+                return failure('bad-request', err instanceof Error ? err.message : String(err))
+              }
+            }
+
+            case 'tasks/list': {
+              // Read-only, no session token: same trust level as
+              // `servers/status`/`elicitation/list` — status text only, never
+              // tool arguments or results.
+              return { ok: true as const, value: taskStore.list() }
+            }
+
+            case 'tasks/cancel': {
+              const server = typeof params.server === 'string' ? params.server : undefined
+              const taskId = typeof params.taskId === 'string' ? params.taskId : undefined
+              if (!server || !taskId) return failure('bad-request', 'Missing server or taskId parameter')
+              try {
+                await taskStore.cancel(server, taskId)
+                return { ok: true as const, value: { cancelled: true } }
+              } catch (err) {
+                return failure('bad-request', pool.sanitizeError(server, err))
+              }
+            }
+
             default:
               return failure('bad-request', `Unknown endpoint "${endpoint}"`)
           }
@@ -332,7 +397,7 @@ export function apply(ctx: Context, config: Config) {
       }
     }
 
-    const endpoints = ['tools/list-ui', 'servers/status', 'resources/list', 'resources/read', 'resources/read-raw', 'tools/call', 'messages', 'oauth/authorize', 'oauth/disconnect', 'servers/retry'] as const
+    const endpoints = ['tools/list-ui', 'servers/status', 'resources/list', 'resources/read', 'resources/read-raw', 'tools/call', 'messages', 'oauth/authorize', 'oauth/disconnect', 'servers/retry', 'elicitation/list', 'elicitation/respond', 'tasks/list', 'tasks/cancel'] as const
     const unregisterPostRoutes = endpoints.map(endpoint => connectionFetch.register({
       path: `/api/mcp-apps/${endpoint}`,
       methods: ['POST'],
@@ -459,6 +524,8 @@ export function apply(ctx: Context, config: Config) {
       if (drainTimer) clearTimeout(drainTimer)
 
       await cleanup(() => pool.stopAll())
+      await cleanup(() => elicitationBroker.dispose())
+      await cleanup(() => taskStore.dispose())
       await cleanup(() => toolManager.disposeAll())
       await cleanup(() => sessionStore.dispose())
       if (cleanupErrors.length > 0) throw cleanupErrors[0]

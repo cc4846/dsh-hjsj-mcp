@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientConnectionRpc } from './McpAppToolView'
 
 export type ToolVisibility = 'model' | 'app' | 'both'
@@ -12,6 +12,23 @@ export interface ToolSummary {
 
 export type OAuthState = 'unauthenticated' | 'authenticated' | 'expired'
 
+export type OAuthGrantType = 'authorization_code' | 'client_credentials'
+
+export type TaskStatus = 'working' | 'input_required' | 'completed' | 'failed' | 'cancelled'
+
+/** One in-flight MCP task, as served by `mcp-apps/tasks/list`. */
+export interface ActiveTask {
+  taskId: string
+  serverName: string
+  toolName: string
+  rawToolName: string
+  status: TaskStatus
+  statusMessage?: string
+  createdAt: number
+  updatedAt: number
+  cancellable: boolean
+}
+
 export interface ServerStatus {
   name: string
   transport: string
@@ -20,7 +37,7 @@ export interface ServerStatus {
   uiToolCount: number
   lastError?: string
   tools?: ToolSummary[]
-  oauth?: { state: OAuthState }
+  oauth?: { state: OAuthState; grantType?: OAuthGrantType }
 }
 
 export interface McpAppsStatusSectionProps {
@@ -31,12 +48,45 @@ export interface McpAppsStatusSectionProps {
 
 const VALID_VISIBILITIES = new Set<ToolVisibility>(['model', 'app', 'both'])
 const VALID_OAUTH_STATES = new Set<OAuthState>(['unauthenticated', 'authenticated', 'expired'])
+const VALID_TASK_STATUSES = new Set<TaskStatus>(['working', 'input_required', 'completed', 'failed', 'cancelled'])
 
-function parseOAuthStatus(value: unknown): { state: OAuthState } | null {
+/** How often the status section re-reads server/task state while it is mounted. */
+const STATUS_POLL_INTERVAL_MS = 5000
+
+function parseActiveTask(value: unknown): ActiveTask | null {
+  if (typeof value !== 'object' || value === null) return null
+  const item = value as Record<string, unknown>
+  if (
+    typeof item.taskId !== 'string' ||
+    typeof item.serverName !== 'string' ||
+    typeof item.toolName !== 'string' ||
+    typeof item.rawToolName !== 'string' ||
+    typeof item.status !== 'string' ||
+    !VALID_TASK_STATUSES.has(item.status as TaskStatus)
+  ) {
+    return null
+  }
+  return {
+    taskId: item.taskId,
+    serverName: item.serverName,
+    toolName: item.toolName,
+    rawToolName: item.rawToolName,
+    status: item.status as TaskStatus,
+    statusMessage: typeof item.statusMessage === 'string' ? item.statusMessage : undefined,
+    createdAt: typeof item.createdAt === 'number' ? item.createdAt : 0,
+    updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
+    cancellable: item.cancellable === true,
+  }
+}
+
+function parseOAuthStatus(value: unknown): { state: OAuthState; grantType?: OAuthGrantType } | null {
   if (typeof value !== 'object' || value === null) return null
   const item = value as Record<string, unknown>
   if (typeof item.state !== 'string' || !VALID_OAUTH_STATES.has(item.state as OAuthState)) return null
-  return { state: item.state as OAuthState }
+  const grantType = item.grantType === 'client_credentials' || item.grantType === 'authorization_code'
+    ? item.grantType
+    : undefined
+  return { state: item.state as OAuthState, grantType }
 }
 
 function parseToolSummary(value: unknown): ToolSummary | null {
@@ -152,44 +202,67 @@ const STYLE_CSS = `
  */
 export function McpAppsStatusSection({ connection, on }: McpAppsStatusSectionProps) {
   const [servers, setServers] = useState<ServerStatus[] | null>(null)
+  const [tasks, setTasks] = useState<ActiveTask[]>([])
   const [error, setError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const mountedRef = useRef(true)
+  const refreshSeqRef = useRef(0)
+  const lastAppliedSeqRef = useRef(0)
+
+  const refresh = useCallback(async () => {
+    const startedAt = refreshSeqRef.current + 1
+    refreshSeqRef.current = startedAt
+    try {
+      const [res, taskRes] = await Promise.all([
+        connection.rpc.call('/api', 'mcp-apps/servers/status', null),
+        connection.rpc.call('/api', 'mcp-apps/tasks/list', null).catch(() => null),
+      ])
+      if (!mountedRef.current || startedAt <= lastAppliedSeqRef.current) return
+      if (taskRes && taskRes.ok && Array.isArray(taskRes.value)) {
+        lastAppliedSeqRef.current = startedAt
+        setTasks(taskRes.value.map(parseActiveTask).filter((t): t is ActiveTask => t !== null))
+      }
+      if (!res.ok) {
+        lastAppliedSeqRef.current = startedAt
+        setError(res.error.message)
+        return
+      }
+      if (!Array.isArray(res.value)) return
+      const parsed = res.value.map(parseServerStatus).filter((s): s is ServerStatus => s !== null)
+      lastAppliedSeqRef.current = startedAt
+      setServers(parsed)
+      setError(null)
+    } catch (err) {
+      if (!mountedRef.current || startedAt <= lastAppliedSeqRef.current) return
+      lastAppliedSeqRef.current = startedAt
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [connection])
 
   useEffect(() => {
-    let active = true
-
-    const refresh = async () => {
-      try {
-        const res = await connection.rpc.call('/api', 'mcp-apps/servers/status', null)
-        if (!active) return
-        if (!res.ok) {
-          setError(res.error.message)
-          return
-        }
-        if (!Array.isArray(res.value)) return
-        const parsed = res.value.map(parseServerStatus).filter((s): s is ServerStatus => s !== null)
-        setServers(parsed)
-        setError(null)
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : String(err))
-      }
-    }
-
+    mountedRef.current = true
     void refresh()
+    // Task status and connection state change host-side without any browser
+    // action (poll loops, reconnects), so a bounded poll backs up the events.
+    const interval = setInterval(() => { if (mountedRef.current) void refresh() }, STATUS_POLL_INTERVAL_MS)
 
     let unlistenReset: (() => void) | undefined
     let unlistenChanged: (() => void) | undefined
+    let unlistenTasks: (() => void) | undefined
     if (typeof on === 'function') {
       unlistenReset = on('connection/reset', () => { void refresh() })
       unlistenChanged = on('ui-tools/changed', () => { void refresh() })
+      unlistenTasks = on('tasks/changed', () => { void refresh() })
     }
 
     return () => {
-      active = false
+      mountedRef.current = false
+      clearInterval(interval)
       unlistenReset?.()
       unlistenChanged?.()
+      unlistenTasks?.()
     }
-  }, [connection, on])
+  }, [refresh, on])
 
   const toggleExpanded = (name: string) => {
     setExpanded(prev => {
@@ -230,7 +303,9 @@ export function McpAppsStatusSection({ connection, on }: McpAppsStatusSectionPro
         <ServerRow
           key={server.name}
           server={server}
+          tasks={tasks.filter(task => task.serverName === server.name)}
           connection={connection}
+          onRefresh={() => { void refresh() }}
           isExpanded={expanded.has(server.name)}
           onToggle={() => toggleExpanded(server.name)}
         />
@@ -268,12 +343,13 @@ function highlightMatch(text: string, needle: string): React.ReactNode {
   )
 }
 
-function ServerRow({ server, connection, isExpanded, onToggle }: { server: ServerStatus; connection: ClientConnectionRpc; isExpanded: boolean; onToggle: () => void }) {
+function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle }: { server: ServerStatus; tasks: ActiveTask[]; connection: ClientConnectionRpc; onRefresh: () => void; isExpanded: boolean; onToggle: () => void }) {
   const [filter, setFilter] = useState('')
   const [authError, setAuthError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [retrying, setRetrying] = useState(false)
+  const [cancellingTasks, setCancellingTasks] = useState<Set<string>>(() => new Set())
 
   const handleConnectAccount = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -312,6 +388,9 @@ function ServerRow({ server, connection, isExpanded, onToggle }: { server: Serve
       setAuthError(err instanceof Error ? err.message : String(err))
     } finally {
       setDisconnecting(false)
+      // The connection/token state just changed host-side; re-read it now
+      // instead of waiting for the next poll tick.
+      onRefresh()
     }
   }
 
@@ -328,6 +407,32 @@ function ServerRow({ server, connection, isExpanded, onToggle }: { server: Serve
       setAuthError(err instanceof Error ? err.message : String(err))
     } finally {
       setRetrying(false)
+      onRefresh()
+    }
+  }
+
+  const handleCancelTask = async (e: React.MouseEvent, task: ActiveTask) => {
+    e.stopPropagation()
+    setAuthError(null)
+    setCancellingTasks(prev => {
+      const next = new Set(prev)
+      next.add(task.taskId)
+      return next
+    })
+    try {
+      const res = await connection.rpc.call('/api', 'mcp-apps/tasks/cancel', { server: task.serverName, taskId: task.taskId })
+      if (!res.ok) {
+        setAuthError(res.error.message)
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCancellingTasks(prev => {
+        const next = new Set(prev)
+        next.delete(task.taskId)
+        return next
+      })
+      onRefresh()
     }
   }
 
@@ -370,50 +475,69 @@ function ServerRow({ server, connection, isExpanded, onToggle }: { server: Serve
         <span style={MUTED_TEXT_STYLE}>
           {server.toolCount} tools ({server.uiToolCount} UI)
         </span>
+        {tasks.length > 0 ? (
+          <span style={TASK_BADGE_STYLE} data-mcp-apps-task-count={tasks.length}>
+            {tasks.length} running
+          </span>
+        ) : null}
         {server.oauth && server.oauth.state !== 'authenticated' ? (
           <>
             <span style={OAUTH_BADGE_STYLE}>Requires Auth</span>
             {/* A `<span role="button">`, not a real nested `<button>`, since this
                 already sits inside the row's own toggle `<button>` and HTML
-                forbids nesting interactive elements. */}
+                forbids nesting interactive elements. Machine-to-machine
+                servers have no browser sign-in, so they get a badge instead. */}
+            {server.oauth.grantType === 'client_credentials' ? (
+              <span style={M2M_BADGE_STYLE} title="Authenticates with the OAuth client_credentials grant; no browser sign-in">
+                client_credentials
+              </span>
+            ) : (
+              <span
+                role="button"
+                tabIndex={connecting ? -1 : 0}
+                aria-disabled={connecting}
+                onClick={handleConnectAccount}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void handleConnectAccount(e as unknown as React.MouseEvent)
+                  }
+                }}
+                style={{ ...CONNECT_BUTTON_STYLE, opacity: connecting ? 0.6 : 1, cursor: connecting ? 'default' : 'pointer' }}
+              >
+                {connecting ? 'Connecting…' : 'Connect Account'}
+              </span>
+            )}
+          </>
+        ) : null}
+        {server.oauth && server.oauth.state === 'authenticated' ? (
+          <>
+            {server.oauth.grantType === 'client_credentials' ? (
+              <span style={M2M_BADGE_STYLE} title="Authenticated with the OAuth client_credentials grant">
+                client_credentials
+              </span>
+            ) : null}
             <span
               role="button"
-              tabIndex={connecting ? -1 : 0}
-              aria-disabled={connecting}
-              onClick={handleConnectAccount}
+              tabIndex={disconnecting ? -1 : 0}
+              aria-disabled={disconnecting}
+              onClick={handleDisconnectAccount}
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
                   e.stopPropagation()
-                  void handleConnectAccount(e as unknown as React.MouseEvent)
+                  void handleDisconnectAccount(e as unknown as React.MouseEvent)
                 }
               }}
-              style={{ ...CONNECT_BUTTON_STYLE, opacity: connecting ? 0.6 : 1, cursor: connecting ? 'default' : 'pointer' }}
+              style={{ ...DISCONNECT_BUTTON_STYLE, opacity: disconnecting ? 0.6 : 1, cursor: disconnecting ? 'default' : 'pointer' }}
+              title={`Disconnect ${server.name}`}
             >
-              {connecting ? 'Connecting…' : 'Connect Account'}
+              {disconnecting ? 'Disconnecting…' : 'Disconnect'}
             </span>
           </>
         ) : null}
-        {server.oauth && server.oauth.state === 'authenticated' ? (
-          <span
-            role="button"
-            tabIndex={disconnecting ? -1 : 0}
-            aria-disabled={disconnecting}
-            onClick={handleDisconnectAccount}
-            onKeyDown={e => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                e.stopPropagation()
-                void handleDisconnectAccount(e as unknown as React.MouseEvent)
-              }
-            }}
-            style={{ ...DISCONNECT_BUTTON_STYLE, opacity: disconnecting ? 0.6 : 1, cursor: disconnecting ? 'default' : 'pointer' }}
-            title={`Disconnect ${server.name}`}
-          >
-            {disconnecting ? 'Disconnecting…' : 'Disconnect'}
-          </span>
-        ) : null}
-        {!server.connected && (!server.oauth || server.oauth.state === 'authenticated') ? (
+        {!server.connected && (!server.oauth || server.oauth.state === 'authenticated' || server.oauth.grantType === 'client_credentials') ? (
           <span
             role="button"
             tabIndex={retrying ? -1 : 0}
@@ -446,6 +570,45 @@ function ServerRow({ server, connection, isExpanded, onToggle }: { server: Serve
       </button>
       {isExpanded ? (
         <div style={DETAIL_STYLE} data-mcp-apps-status-detail={server.name}>
+          {tasks.length > 0 ? (
+            <div style={{ marginBottom: 8 }} data-mcp-apps-status-tasks={server.name}>
+              <div style={GROUP_HEADER_STYLE}>Active tasks ({tasks.length})</div>
+              {tasks.map(task => {
+                const isCancelling = cancellingTasks.has(task.taskId)
+                const canCancel = task.cancellable && !isCancelling
+                return (
+                <div key={task.taskId} style={TASK_ROW_STYLE} data-mcp-apps-task={task.taskId}>
+                  <span style={TASK_STATUS_STYLE(task.status)}>{task.status}</span>
+                  <span style={{ ...MUTED_TEXT_STYLE, flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={task.statusMessage ?? task.rawToolName}>
+                    {task.rawToolName}{task.statusMessage ? ` — ${task.statusMessage}` : ''}
+                  </span>
+                  <span
+                    role="button"
+                    tabIndex={canCancel ? 0 : -1}
+                    aria-disabled={!canCancel}
+                    onClick={e => { if (canCancel) void handleCancelTask(e, task) }}
+                    onKeyDown={e => {
+                      if ((e.key === 'Enter' || e.key === ' ') && canCancel) {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void handleCancelTask(e as unknown as React.MouseEvent, task)
+                      }
+                    }}
+                    style={{
+                      ...RETRY_BUTTON_STYLE,
+                      flex: '0 0 auto',
+                      opacity: task.cancellable ? (isCancelling ? 0.6 : 1) : 0.4,
+                      cursor: canCancel ? 'pointer' : 'default',
+                    }}
+                    title={task.cancellable ? `Cancel ${task.rawToolName}` : 'This task has already finished'}
+                  >
+                    {isCancelling ? 'Cancelling…' : 'Cancel'}
+                  </span>
+                </div>
+                )
+              })}
+            </div>
+          ) : null}
           <input
             type="text"
             value={filter}
@@ -588,8 +751,15 @@ const CONNECT_BUTTON_STYLE: React.CSSProperties = {
   flex: '0 0 auto',
 }
 
-const DISCONNECT_BUTTON_STYLE: React.CSSProperties = {
-  ...CONNECT_BUTTON_STYLE,
+const M2M_BADGE_STYLE: React.CSSProperties = {
+  ...PILL_STYLE,
+  color: 'var(--dsw-alias-label-secondary, rgba(0, 0, 0, 0.7))',
+  flex: '0 0 auto',
+  fontFamily: 'var(--dsw-font-mono, monospace)',
+  fontSize: 10,
+}
+
+const DISCONNECT_BUTTON_STYLE: React.CSSProperties = {  ...CONNECT_BUTTON_STYLE,
   color: 'var(--dsw-alias-label-secondary, inherit)',
 }
 
@@ -649,6 +819,28 @@ const TOOL_CHIP_STYLE: React.CSSProperties = {
 const UI_BADGE_STYLE: React.CSSProperties = {
   fontSize: 10,
   color: 'var(--dsw-alias-label-tertiary, rgba(0, 0, 0, 0.6))',
+}
+
+const TASK_BADGE_STYLE: React.CSSProperties = {
+  ...PILL_STYLE,
+  color: 'var(--dsw-alias-state-info-primary, #2563eb)',
+  flex: '0 0 auto',
+}
+
+const TASK_ROW_STYLE: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '3px 0',
+}
+
+function TASK_STATUS_STYLE(status: TaskStatus): React.CSSProperties {
+  const color = status === 'failed'
+    ? 'var(--dsw-alias-state-error-primary, #b42318)'
+    : status === 'completed'
+      ? 'var(--dsw-alias-state-success-primary, #059669)'
+      : 'var(--dsw-alias-label-secondary, inherit)'
+  return { fontSize: 10, fontWeight: 700, color, textTransform: 'uppercase', flex: '0 0 auto' }
 }
 
 const MARK_STYLE: React.CSSProperties = {

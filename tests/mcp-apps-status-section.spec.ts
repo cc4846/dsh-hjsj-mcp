@@ -261,4 +261,339 @@ describe('McpAppsStatusSection', () => {
     expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/retry', { server: 'powerhive' })
     expect(container!.querySelector('[data-mcp-apps-status-detail="powerhive"]')).toBeNull()
   })
+
+  it('shows a client_credentials badge instead of a Connect Account button', async () => {
+    const call = vi.fn(async (_path: string, endpoint: string) => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return {
+          ok: true as const,
+          value: [makeStatus({ name: 'm2m', oauth: { state: 'unauthenticated', grantType: 'client_credentials' } })],
+        }
+      }
+      return { ok: true as const, value: [] }
+    })
+    await renderSection(call)
+
+    const row = container!.querySelector('[data-mcp-apps-status-row="m2m"]')!
+    expect(row.textContent).toContain('client_credentials')
+    expect(row.textContent).not.toContain('Connect Account')
+  })
+
+  it('offers Retry for a disconnected client_credentials server, which re-fetches its token', async () => {
+    const call = vi.fn(async (_path: string, endpoint: string) => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return {
+          ok: true as const,
+          value: [makeStatus({ name: 'm2m', connected: false, oauth: { state: 'unauthenticated', grantType: 'client_credentials' } })],
+        }
+      }
+      return { ok: true as const, value: [] }
+    })
+    await renderSection(call)
+
+    expect(container!.querySelector('[title="Retry connecting to m2m"]')).not.toBeNull()
+  })
+
+  it('shows an active-task count and cancels a task from the expanded row', async () => {
+    const call = vi.fn(async (_path: string, endpoint: string) => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return { ok: true as const, value: [makeStatus({ name: 'analytics' })] }
+      }
+      if (endpoint === 'mcp-apps/tasks/list') {
+        return {
+          ok: true as const,
+          value: [{
+            taskId: 'task-1',
+            serverName: 'analytics',
+            toolName: 'mcp__analytics__slow_task',
+            rawToolName: 'slow_task',
+            status: 'working',
+            statusMessage: 'processing',
+            createdAt: 1,
+            updatedAt: 2,
+            cancellable: true,
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/tasks/cancel') {
+        return { ok: true as const, value: { cancelled: true } }
+      }
+      return { ok: true as const, value: [] }
+    })
+    await renderSection(call)
+
+    expect(container!.querySelector('[data-mcp-apps-task-count="1"]')!.textContent).toContain('1 running')
+
+    const row = getRowButton('analytics')
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const taskRow = container!.querySelector('[data-mcp-apps-task="task-1"]')!
+    expect(taskRow.textContent).toContain('working')
+    expect(taskRow.textContent).toContain('processing')
+
+    const cancelBtn = taskRow.querySelector('[title="Cancel slow_task"]') as HTMLSpanElement
+    expect(cancelBtn.textContent).toBe('Cancel')
+    await act(async () => {
+      cancelBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/tasks/cancel', { server: 'analytics', taskId: 'task-1' })
+  })
+
+  it('drops malformed task entries instead of failing the section', async () => {
+    const call = vi.fn(async (_path: string, endpoint: string) => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return { ok: true as const, value: [makeStatus({ name: 'analytics' })] }
+      }
+      if (endpoint === 'mcp-apps/tasks/list') {
+        return { ok: true as const, value: [{ taskId: 'x' }, { status: 'working' }] }
+      }
+      return { ok: true as const, value: [] }
+    })
+    await renderSection(call)
+
+    expect(container!.textContent).toContain('analytics')
+    expect(container!.querySelector('[data-mcp-apps-task-count]')).toBeNull()
+  })
+})
+
+describe('McpAppsStatusSection refresh behavior (adversarial audit fix 12)', () => {
+  let container: HTMLDivElement | undefined
+  let root: Root | undefined
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount())
+    container?.remove()
+    container = undefined
+    root = undefined
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  async function render(call: ReturnType<typeof vi.fn>) {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(React.createElement(McpAppsStatusSection, { connection: { rpc: { call } } as any }))
+      await Promise.resolve()
+    })
+  }
+
+  function statusCalls(call: ReturnType<typeof vi.fn>) {
+    return call.mock.calls.filter(([, endpoint]) => endpoint === 'mcp-apps/servers/status').length
+  }
+
+  it('re-reads status after a task cancel instead of waiting for the poll', async () => {
+    const call = vi.fn(async (_path: string, endpoint: string) => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'analytics',
+            transport: 'stdio',
+            connected: true,
+            toolCount: 0,
+            uiToolCount: 0,
+            tools: [],
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/tasks/list') {
+        return {
+          ok: true as const,
+          value: [{
+            taskId: 'task-1',
+            serverName: 'analytics',
+            toolName: 'mcp__analytics__slow',
+            rawToolName: 'slow',
+            status: 'working',
+            createdAt: 1,
+            updatedAt: 2,
+            cancellable: true,
+          }],
+        }
+      }
+      return { ok: true as const, value: { cancelled: true } }
+    })
+    await render(call)
+    const before = statusCalls(call)
+
+    const row = container!.querySelector('[data-mcp-apps-status-row="analytics"] button') as HTMLButtonElement
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    const cancel = container!.querySelector('[data-mcp-apps-task="task-1"] [role="button"]') as HTMLSpanElement
+    await act(async () => {
+      cancel.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+
+    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/tasks/cancel', { server: 'analytics', taskId: 'task-1' })
+    expect(statusCalls(call)).toBeGreaterThan(before)
+  })
+
+  it('polls server and task state while mounted', async () => {
+    vi.useFakeTimers()
+    const call = vi.fn(async (_path: string, endpoint: string) => {
+      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
+      return { ok: true as const, value: [] }
+    })
+    await render(call)
+    const before = statusCalls(call)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+
+    expect(statusCalls(call)).toBeGreaterThan(before)
+  })
+
+  it('ignores out-of-order slow poll responses (success and error)', async () => {
+    const listeners = new Map<string, () => void>()
+    let statusAttempt = 0
+    let resolveSlow2!: (value: unknown) => void
+    let resolveSlow4!: (value: unknown) => void
+    let rejectSlow6!: (err: Error) => void
+
+    const call = vi.fn(async (_path: string, endpoint: string) => {
+      if (endpoint === 'mcp-apps/tasks/list') {
+        return { ok: true as const, value: [] }
+      }
+      if (endpoint === 'mcp-apps/servers/status') {
+        statusAttempt++
+        const attempt = statusAttempt
+        if (attempt === 1) return { ok: true as const, value: [makeStatus({ name: 'srv-initial' })] }
+        if (attempt === 2) return new Promise(resolve => { resolveSlow2 = resolve })
+        if (attempt === 3) return { ok: true as const, value: [makeStatus({ name: 'srv-fresh' })] }
+        if (attempt === 4) return new Promise(resolve => { resolveSlow4 = resolve })
+        if (attempt === 5) return { ok: true as const, value: [makeStatus({ name: 'srv-newer' })] }
+        if (attempt === 6) return new Promise((_resolve, reject) => { rejectSlow6 = reject })
+        return { ok: true as const, value: [makeStatus({ name: 'srv-newest' })] }
+      }
+      return { ok: true as const, value: null }
+    })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(React.createElement(McpAppsStatusSection, {
+        connection: { rpc: { call } } as any,
+        on: (event: string, listener: () => void) => {
+          listeners.set(event, listener)
+          return () => { listeners.delete(event) }
+        },
+      }))
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-initial')
+
+    // Start slow poll 2, then faster poll 3 which resolves first.
+    await act(async () => {
+      listeners.get('ui-tools/changed')?.()
+      listeners.get('ui-tools/changed')?.()
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-fresh')
+
+    // Late success from poll 2 must not overwrite poll 3.
+    await act(async () => {
+      resolveSlow2({ ok: true, value: [makeStatus({ name: 'srv-stale' })] })
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-fresh')
+    expect(container!.textContent).not.toContain('srv-stale')
+
+    // Late !res.ok error from poll 4 must not overwrite poll 5.
+    await act(async () => {
+      listeners.get('ui-tools/changed')?.()
+      listeners.get('ui-tools/changed')?.()
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-newer')
+    await act(async () => {
+      resolveSlow4({ ok: false, error: { code: 'err', message: 'stale rpc failure', details: {} } })
+      await Promise.resolve()
+    })
+    expect(container!.querySelector('[role="alert"]')).toBeNull()
+    expect(container!.textContent).toContain('srv-newer')
+
+    // Late rejected promise from poll 6 must not overwrite poll 7.
+    await act(async () => {
+      listeners.get('ui-tools/changed')?.()
+      listeners.get('ui-tools/changed')?.()
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-newest')
+    await act(async () => {
+      rejectSlow6(new Error('stale network failure'))
+      await Promise.resolve()
+    })
+    expect(container!.querySelector('[role="alert"]')).toBeNull()
+    expect(container!.textContent).toContain('srv-newest')
+  })
+
+  it('disables both task rows independently during concurrent cancellations', async () => {
+    let resolveCancel1!: (value: unknown) => void
+    let resolveCancel2!: (value: unknown) => void
+    const call = vi.fn(async (_path: string, endpoint: string, payload: any) => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return { ok: true as const, value: [makeStatus({ name: 'analytics' })] }
+      }
+      if (endpoint === 'mcp-apps/tasks/list') {
+        return {
+          ok: true as const,
+          value: [
+            { taskId: 'task-1', serverName: 'analytics', toolName: 'mcp__analytics__a', rawToolName: 'a', status: 'working', createdAt: 1, updatedAt: 1, cancellable: true },
+            { taskId: 'task-2', serverName: 'analytics', toolName: 'mcp__analytics__b', rawToolName: 'b', status: 'working', createdAt: 2, updatedAt: 2, cancellable: true },
+          ],
+        }
+      }
+      if (endpoint === 'mcp-apps/tasks/cancel') {
+        if (payload.taskId === 'task-1') return new Promise(resolve => { resolveCancel1 = resolve })
+        return new Promise(resolve => { resolveCancel2 = resolve })
+      }
+      return { ok: true as const, value: null }
+    })
+
+    await render(call)
+    const row = container!.querySelector('[data-mcp-apps-status-row="analytics"] button') as HTMLButtonElement
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const btn1 = () => container!.querySelector('[data-mcp-apps-task="task-1"] [role="button"]') as HTMLSpanElement
+    const btn2 = () => container!.querySelector('[data-mcp-apps-task="task-2"] [role="button"]') as HTMLSpanElement
+
+    await act(async () => {
+      btn1().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      btn2().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(btn1().textContent).toBe('Cancelling…')
+    expect(btn1().getAttribute('aria-disabled')).toBe('true')
+    expect(btn2().textContent).toBe('Cancelling…')
+    expect(btn2().getAttribute('aria-disabled')).toBe('true')
+
+    await act(async () => {
+      resolveCancel1({ ok: true, value: { cancelled: true } })
+      await Promise.resolve()
+    })
+
+    expect(btn1().textContent).toBe('Cancel')
+    expect(btn1().getAttribute('aria-disabled')).toBe('false')
+    expect(btn2().textContent).toBe('Cancelling…')
+    expect(btn2().getAttribute('aria-disabled')).toBe('true')
+
+    await act(async () => {
+      resolveCancel2({ ok: true, value: { cancelled: true } })
+      await Promise.resolve()
+    })
+
+    expect(btn2().textContent).toBe('Cancel')
+    expect(btn2().getAttribute('aria-disabled')).toBe('false')
+  })
 })

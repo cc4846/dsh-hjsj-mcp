@@ -1,4 +1,5 @@
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
+import { ClientCredentialsProvider } from '@modelcontextprotocol/sdk/client/auth-extensions.js'
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js'
 import type { OAuthOptions } from '../config'
 import { OAuthTokenStore, type StoredOAuthTokens } from './oauth-token-store'
@@ -111,6 +112,99 @@ export class RemoteOAuthProvider implements OAuthClientProvider {
         break
       case 'discovery':
         // Discovery state isn't persisted by this provider — nothing to clear.
+        break
+    }
+  }
+}
+
+/**
+ * Per-server `OAuthClientProvider` for the `client_credentials` grant
+ * (machine-to-machine): no user agent, no redirect URI, no PKCE.
+ *
+ * The SDK's own {@link ClientCredentialsProvider} supplies the client
+ * metadata, static client information, and the
+ * `prepareTokenRequest()` that makes the SDK fetch a token without any
+ * browser step (`auth()` treats a provider with no `redirectUrl` as
+ * non-interactive). This wrapper only replaces its in-memory token cache
+ * with {@link OAuthTokenStore}, so a token survives a plugin restart and a
+ * `401` mid-session triggers the SDK's normal re-fetch path.
+ */
+export class ClientCredentialsOAuthProvider implements OAuthClientProvider {
+  private readonly serverName: string
+  private readonly store: OAuthTokenStore
+  private readonly delegate: ClientCredentialsProvider
+
+  constructor(
+    serverName: string,
+    options: Pick<OAuthOptions, 'clientId' | 'clientSecret' | 'scopes'>,
+    store: OAuthTokenStore = new OAuthTokenStore()
+  ) {
+    if (!options.clientId || !options.clientSecret) {
+      throw new Error(
+        `Server "${serverName}" uses oauth.grantType "client_credentials" and requires oauth.clientId and oauth.clientSecret`
+        + ' (a `${VAR}` secret that expands to an empty string counts as missing — a secret-shaped variable name such as M2M_SECRET must be listed in the server\'s allowedVars)'
+      )
+    }
+    this.serverName = serverName
+    this.store = store
+    this.delegate = new ClientCredentialsProvider({
+      clientId: options.clientId,
+      clientSecret: options.clientSecret,
+      clientName: 'dsh-mcp-apps',
+      scope: options.scopes?.join(' '),
+    })
+  }
+
+  /** `undefined` marks this as a non-interactive flow for the SDK's `auth()`. */
+  get redirectUrl(): undefined {
+    return undefined
+  }
+
+  get clientMetadata(): OAuthClientMetadata {
+    return this.delegate.clientMetadata
+  }
+
+  clientInformation(): OAuthClientInformationMixed {
+    return this.delegate.clientInformation()
+  }
+
+  /** Static credentials only: there is no dynamic registration to persist. */
+  saveClientInformation(): void {}
+
+  tokens(): OAuthTokens | undefined {
+    const stored = this.store.getTokens(this.serverName)
+    return stored ? toWireTokens(stored) : undefined
+  }
+
+  saveTokens(tokens: OAuthTokens): void {
+    this.store.setTokens(this.serverName, toStoredTokens(tokens))
+  }
+
+  /** No browser to send anywhere; the SDK never calls this for a non-interactive flow. */
+  redirectToAuthorization(): void {
+    throw new Error('redirectToAuthorization is not used for the client_credentials flow')
+  }
+
+  saveCodeVerifier(): void {}
+
+  codeVerifier(): string {
+    throw new Error('codeVerifier is not used for the client_credentials flow')
+  }
+
+  prepareTokenRequest(scope?: string): URLSearchParams {
+    return this.delegate.prepareTokenRequest(scope)
+  }
+
+  invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): void {
+    switch (scope) {
+      case 'all':
+      case 'tokens':
+        this.store.clearTokens(this.serverName)
+        break
+      case 'client':
+      case 'verifier':
+      case 'discovery':
+        // Static credentials, no PKCE, no persisted discovery state.
         break
     }
   }

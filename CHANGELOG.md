@@ -4,6 +4,34 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.7] - 2026-11-29
+
+Adds [MCP Elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) (`form` + `url` modes), opt-in [MCP Tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks), and [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) from [MCP Extensions](https://modelcontextprotocol.io/extensions/overview).
+
+### Added
+
+- **MCP Elicitation: servers can request form input and URL authorization.** Supports form and URL prompts from [MCP Elicitation (`2025-11-25`)](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) in a host-wide overlay. Pending prompts settle on user action, server completion (`notifications/elicitation/complete`), a 5-minute timeout, disconnect, retry, or plugin unload.
+- **MCP Elicitation: per-server policy controls allowed prompt modes.** Set `elicitation` to `'deny'`, `'form'`, `'url'`, or `'all'` (default `'form'`); only allowed modes are advertised in client capabilities, so server-chosen URL prompts require opt-in.
+- **MCP Elicitation: tool calls retry once after URL authorization (`-32042`).** Calls returning `UrlElicitationRequired` present the requested URLs in the overlay for user action and retry once after every URL is accepted (both model-facing and reverse app calls). A decline, cancellation, timeout, or disallowed policy returns the original error and cancels sibling prompts.
+- **MCP Tasks: opt-in tracking and cancellation for long-running tool calls.** Supports outgoing tool tasks from [MCP Tasks (`2025-11-25`)](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks) via `@modelcontextprotocol/sdk`'s experimental tasks API (declared range `^1.29.0`; lockfile resolves `1.30.0`). Set `enableTasks: true` per server (default `false`) to run `execution.taskSupport: 'required' | 'optional'` tools with live status and a Cancel action in the Plugins UI; calling a `required`-task tool with `enableTasks: false` returns an actionable error.
+- **OAuth `client_credentials`: machine-to-machine authentication without a browser.** Supports the `client_secret_basic` flow of the Stable [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) extension (`io.modelcontextprotocol/oauth-client-credentials`, [MCP Extensions](https://modelcontextprotocol.io/extensions/overview)). Set `oauth.grantType: 'client_credentials'`, `clientId`, and `clientSecret` (`${VAR}` expansion supported) to fetch and persist tokens automatically on `401` without a browser redirect or `externalUrl`; server status shows a `client_credentials` badge.
+
+### Security
+
+- **Elicitation prompts reject unsafe forms and URLs.** Form schemas are validated before rendering. URL prompts allow HTTPS and loopback HTTP only, without embedded credentials.
+- **Server-authored prompts and task status resist text spoofing.** Non-whitespace C0 control characters (preserving tab, LF, and CR), C1 controls, bidi controls/isolates, and Unicode tag characters (`U+E0000–U+E007F`) are stripped from display text, and schema property names containing them are rejected.
+- **OAuth credentials stay out of connection errors.** HTTP Basic credentials are redacted alongside secrets and tokens. A failed `client_credentials` exchange reports `expired` when a token is stored, or `unauthenticated` when no token is stored.
+
+### Fixed
+
+- **Form input survives overlay refreshes.** Polling previously wiped in-progress typing, and submission could lose its follow-up refresh. Forms retain input for the active request, and stale responses no longer replace newer overlay or server status data.
+- **Eligible tool calls get a five-minute minimum timeout.** Tool calls previously hit `toolCallTimeoutMs` while a prompt or task was waiting on user input. Calls on servers allowing elicitation or `enableTasks` now get a five-minute minimum call timeout (remaining time when a prompt appears can be less); cancellation retains the shorter `toolCallTimeoutMs`.
+- **Finished tasks stay cleared after cancellation failures.** Tasks could remain visible during URL authorization or reappear after a failed cancellation. Settled tasks clear, and a failed cancellation cannot restore a finished task.
+- **Date-time, whitespace, and option-only form inputs validate correctly.** Missing timezone offsets, whitespace parsed as zero, and option-only schemas caused invalid or rejected values. Date-times include an offset, whitespace counts as empty, and option-only fields validate as string enums. Completion IDs also match after trimming whitespace.
+- **Keyboard focus reaches URL prompts and multi-select fields.** URL prompts previously lacked dialog focus, and multi-select fields did not receive initial focus. Escape cancels when no response is in flight, and the first checkbox receives focus.
+
+**Known limitations:** Elicitation and tasks share the host-local `/api` trust boundary; no separate host-UI capability token exists yet. `enableTasks` uses the SDK's experimental tasks API, not the full [MCP Tasks](https://modelcontextprotocol.io/extensions/tasks/overview) Beta extension, so incoming task-augmented requests are not accepted. OAuth `client_credentials` supports `client_secret_basic` only; JWT bearer assertions are not supported.
+
 ## [0.2.6] - 2026-11-05
 
 ### Added
@@ -166,6 +194,9 @@ Initial release: Universal MCP Apps (SEP-1865) host & UI plugin for DeepSeek Har
 
 [v0.1.0](https://github.com/katticot/dsh-mcp-apps/releases/tag/v0.1.0)
 
+[0.2.7]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.6...v0.2.7
+[0.2.6]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.5...v0.2.6
+[0.2.5]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.1...v0.2.2

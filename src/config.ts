@@ -15,6 +15,32 @@ export type AppToolCallsSetting = 'deny' | 'approve' | 'allow'
 export type AppMessagesSetting = 'deny' | 'approve' | 'allow'
 
 /**
+ * Which MCP elicitation modes this server may ask the human for. `form`
+ * renders schema-driven fields inside the host, `url` asks the human to
+ * open a server-chosen link, `all` allows both, `deny` allows neither.
+ */
+export type ElicitationSetting = 'deny' | 'form' | 'url' | 'all'
+
+/**
+ * Normalize the per-server elicitation policy. Forms are local and
+ * host-validated, so they are the default; URL mode (a link the server
+ * chooses) has to be opted into.
+ */
+export function normalizeElicitationSetting(value: ElicitationSetting | undefined): ElicitationSetting {
+  return value ?? 'form'
+}
+
+export function elicitationAllowsForm(value: ElicitationSetting | undefined): boolean {
+  const setting = normalizeElicitationSetting(value)
+  return setting === 'form' || setting === 'all'
+}
+
+export function elicitationAllowsUrl(value: ElicitationSetting | undefined): boolean {
+  const setting = normalizeElicitationSetting(value)
+  return setting === 'url' || setting === 'all'
+}
+
+/**
  * Normalize the per-server app-message policy. A plain boolean is legacy
  * shorthand (true = 'allow', false = 'deny'); an omitted setting defaults to
  * 'approve' (consent once per app session).
@@ -35,6 +61,10 @@ export interface StdioServerConfig {
   reconnectOptions?: ReconnectOptions
   allowAppToolCalls?: AppToolCallsSetting | boolean
   allowAppMessages?: AppMessagesSetting | boolean
+  /** Which `elicitation/create` modes this server may use. Default `form`. */
+  elicitation?: ElicitationSetting
+  /** Opt in to the experimental MCP Tasks extension: task-augmented tool calls are executed through `client.experimental.tasks.callToolStream` and tracked for status/cancel. Default `false`. */
+  enableTasks?: boolean
   allowedPermissions?: string[]
   /** Names normally blocked from `${VAR}` expansion (DSH_*, secret-shaped, agent sockets) that this server may read. */
   allowedVars?: string[]
@@ -46,6 +76,16 @@ export interface OAuthOptions {
   clientId?: string
   clientSecret?: string
   scopes?: string[]
+  /** `authorization_code` (default; browser sign-in) or `client_credentials` (machine-to-machine, no browser). */
+  grantType?: OAuthGrantType
+}
+
+/** OAuth grants this plugin supports for a remote server. */
+export type OAuthGrantType = 'authorization_code' | 'client_credentials'
+
+export function resolveOAuthGrantType(options: true | OAuthOptions | undefined): OAuthGrantType {
+  if (!options || options === true) return 'authorization_code'
+  return options.grantType ?? 'authorization_code'
 }
 
 export interface RemoteServerConfig {
@@ -56,6 +96,10 @@ export interface RemoteServerConfig {
   reconnectOptions?: ReconnectOptions
   allowAppToolCalls?: AppToolCallsSetting | boolean
   allowAppMessages?: AppMessagesSetting | boolean
+  /** Which `elicitation/create` modes this server may use. Default `form`. */
+  elicitation?: ElicitationSetting
+  /** Opt in to the experimental MCP Tasks extension: task-augmented tool calls are executed through `client.experimental.tasks.callToolStream` and tracked for status/cancel. Default `false`. */
+  enableTasks?: boolean
   allowedPermissions?: string[]
   /** Names normally blocked from `${VAR}` expansion (DSH_*, secret-shaped, agent sockets) that this server may read. */
   allowedVars?: string[]
@@ -88,6 +132,15 @@ const AppMessagesSchema = Schema.union([
   Schema.boolean(),
 ]).default('approve').description('Policy for ui/message (form submission) delivery from this server\'s apps into the agent conversation: "deny"/false blocks it, "approve" asks the human once per app session before the first message, "allow"/true delivers without prompting.')
 
+const ElicitationSchema = Schema.union([
+  Schema.const('deny' as const),
+  Schema.const('form' as const),
+  Schema.const('url' as const),
+  Schema.const('all' as const),
+]).default('form').description('Which MCP elicitation modes this server may use: "form" (schema-driven fields rendered inside DSH, the default), "url" (a server-chosen link the human must approve and open), "all", or "deny".')
+
+const TasksSchema = Schema.boolean().default(false).description('Opt in to the experimental MCP Tasks extension. When enabled, a tool whose `execution.taskSupport` is "required" or "optional" is called through the tasks API and its progress is tracked (status, statusMessage) with a Cancel action, instead of blocking a single request. Default false.')
+
 const ReconnectSchema: Schema<ReconnectOptions> = Schema.object({
   maxRetries: Schema.number().default(5).description('Maximum number of reconnect attempts after the connection closes before giving up.'),
   initialDelayMs: Schema.number().default(1000).role('ms').description('Delay before the first reconnect attempt, in milliseconds.'),
@@ -105,15 +158,21 @@ const StdioSchema: Schema<StdioServerConfig> = Schema.object({
   reconnectOptions: ReconnectSchema.default({}),
   allowAppToolCalls: AppToolCallsSchema,
   allowAppMessages: AppMessagesSchema,
+  elicitation: ElicitationSchema,
+  enableTasks: TasksSchema,
   allowedPermissions: Schema.array(String).default([]).description('Iframe permissions (e.g. "camera", "microphone", "geolocation") this server\'s MCP Apps may request.'),
   allowedVars: Schema.array(String).default([]).description('Names normally blocked from `${VAR}` expansion (DSH_*, secret-shaped, agent sockets) that this server may read.'),
   maxMessageBytes: Schema.number().min(1).default(DEFAULT_MAX_MESSAGE_BYTES).description('Maximum size in bytes of a single incoming stdio message (bytes buffered since the last newline). Default 16MB.'),
 }).description('Local process (stdio)')
 
 const OAuthOptionsSchema: Schema<OAuthOptions> = Schema.object({
-  clientId: Schema.string().description('Statically registered OAuth client ID. Omit to use dynamic client registration (RFC 7591).'),
-  clientSecret: Schema.string().role('secret').description('Statically registered OAuth client secret, if the authorization server issued one. Never returned to clients.'),
-  scopes: Schema.array(String).description('OAuth scopes to request during authorization.'),
+  grantType: Schema.union([
+    Schema.const('authorization_code' as const),
+    Schema.const('client_credentials' as const),
+  ]).default('authorization_code').description('OAuth grant to use. `authorization_code` (default) drives the browser sign-in/redirect flow; `client_credentials` authenticates machine-to-machine with `clientId` + `clientSecret` and needs no browser, `externalUrl`, or stored refresh token.'),
+  clientId: Schema.string().description('Statically registered OAuth client ID. Omit to use dynamic client registration (RFC 7591). Required with `grantType: client_credentials`.'),
+  clientSecret: Schema.string().role('secret').description('Statically registered OAuth client secret, if the authorization server issued one. Supports `${VAR}` expansion and is never returned to clients. Required with `grantType: client_credentials`.'),
+  scopes: Schema.array(String).description('OAuth scopes to request during authorization or in the client_credentials token request.'),
 }).description('Static OAuth client configuration.')
 
 const OAuthSchema = Schema.union([
@@ -132,6 +191,8 @@ const RemoteSchema: Schema<RemoteServerConfig> = Schema.object({
   reconnectOptions: ReconnectSchema.default({}),
   allowAppToolCalls: AppToolCallsSchema,
   allowAppMessages: AppMessagesSchema,
+  elicitation: ElicitationSchema,
+  enableTasks: TasksSchema,
   allowedPermissions: Schema.array(String).default([]).description('Iframe permissions (e.g. "camera", "microphone", "geolocation") this server\'s MCP Apps may request.'),
   allowedVars: Schema.array(String).default([]).description('Names normally blocked from `${VAR}` expansion (DSH_*, secret-shaped, agent sockets) that this server may read.'),
   maxMessageBytes: Schema.number().min(1).default(DEFAULT_MAX_MESSAGE_BYTES).description('Maximum size in bytes of a single incoming message (an SSE event or a streamable-http response body). Default 16MB.'),

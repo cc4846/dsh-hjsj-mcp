@@ -85,7 +85,7 @@ describe('ServerPool OAuth handling', () => {
 
     const status = pool.getStatusSnapshot().find(s => s.name === 'srv')
     expect(status?.connected).toBe(false)
-    expect(status?.oauth).toEqual({ state: 'unauthenticated' })
+    expect(status?.oauth).toEqual({ state: 'unauthenticated', grantType: 'authorization_code' })
   })
 
   it('catches UnauthorizedError from connect, marks needsAuth, and does not throw', async () => {
@@ -102,7 +102,7 @@ describe('ServerPool OAuth handling', () => {
     expect((pool as any).servers.has('srv')).toBe(false)
 
     const status = pool.getStatusSnapshot().find(s => s.name === 'srv')
-    expect(status?.oauth).toEqual({ state: 'expired' })
+    expect(status?.oauth).toEqual({ state: 'expired', grantType: 'authorization_code' })
   })
 
   it('rethrows a non-UnauthorizedError connect failure unchanged', async () => {
