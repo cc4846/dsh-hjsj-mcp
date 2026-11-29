@@ -19,6 +19,7 @@ import {
   maskUiServerConfig,
   validateServerName,
 } from './server-config-store'
+import { yamlImportBlocker } from './yaml-import'
 import { SsrfValidationError, validateRemoteUrl } from './transports/remote'
 
 export const name = 'mcp-apps'
@@ -38,14 +39,20 @@ declare module '@deepseek-ai/cordis' {
 
 export function apply(ctx: Context, config: Config) {
   const configStore = new ServerConfigStore()
-  const yamlServerNames = new Set(Object.keys(config.servers ?? {}))
+  const yamlConfigs = config.servers ?? {}
+  const storedServers = configStore.list()
+  // A YAML server whose settings fit the UI and that was imported (same name in the store) is shadowed by the UI copy.
+  const yamlServerNames = new Set(
+    Object.keys(yamlConfigs).filter(n => !(Object.hasOwn(storedServers, n) && yamlImportBlocker(yamlConfigs[n]) === null))
+  )
   const mergedServers: Record<string, ServerConfig> = {}
-  for (const [srvName, srvCfg] of Object.entries(configStore.list())) {
+  for (const [srvName, srvCfg] of Object.entries(storedServers)) {
     if (!yamlServerNames.has(srvName)) {
       mergedServers[srvName] = { ...srvCfg, source: 'ui' }
     }
   }
-  for (const [srvName, srvCfg] of Object.entries(config.servers ?? {})) {
+  for (const srvName of yamlServerNames) {
+    const srvCfg = yamlConfigs[srvName]!
     mergedServers[srvName] = srvCfg.transport === 'stdio' ? srvCfg : { ...srvCfg, source: 'yaml' }
   }
   const effectiveConfig: Config = { ...config, servers: mergedServers }
@@ -167,7 +174,12 @@ export function apply(ctx: Context, config: Config) {
               // Read-only, no session token: connection status is not
               // session-scoped and carries no secrets (see ServerStatus).
               await pool.waitForInitialSync()
-              return { ok: true as const, value: pool.getStatusSnapshot() }
+              return {
+                ok: true as const,
+                value: pool.getStatusSnapshot().map(item => (
+                  yamlServerNames.has(item.name) ? { ...item, yamlImportBlocker: yamlImportBlocker(yamlConfigs[item.name]) } : item
+                )),
+              }
             }
 
             case 'resources/list': {
@@ -395,7 +407,8 @@ export function apply(ctx: Context, config: Config) {
 
             case 'servers/config': {
               const uiServers = configStore.list()
-              const hasExternalUrl = Boolean(effectiveConfig.externalUrl)
+              // Browser OAuth no longer needs `externalUrl`: the host-owned loopback listener covers it.
+              const hasExternalUrl = true
               const configs = Object.entries(uiServers)
                 .filter(([srvName]) => !yamlServerNames.has(srvName))
                 .map(([srvName, srvCfg]) => ({
@@ -439,6 +452,16 @@ export function apply(ctx: Context, config: Config) {
               }
               if (params.elicitation === 'url' || params.elicitation === 'all') {
                 return failure('forbidden', 'URL elicitation is not permitted for UI-managed servers')
+              }
+              if (params.elicitation !== undefined && params.elicitation !== 'deny' && params.elicitation !== 'form') {
+                return failure('bad-request', 'elicitation must be "deny" or "form"')
+              }
+              if (params.allowAppMessages !== undefined && params.allowAppMessages !== 'deny' && params.allowAppMessages !== 'approve') {
+                return failure('bad-request', 'allowAppMessages must be "deny" or "approve"')
+              }
+              if (params.maxMessageBytes !== undefined
+                && (typeof params.maxMessageBytes !== 'number' || !Number.isFinite(params.maxMessageBytes) || params.maxMessageBytes < 1)) {
+                return failure('bad-request', 'maxMessageBytes must be a positive number')
               }
 
               const rawUrl = typeof params.url === 'string' ? params.url.trim() : ''
@@ -535,6 +558,15 @@ export function apply(ctx: Context, config: Config) {
 
                 const allowAppToolCalls = params.allowAppToolCalls === 'approve' ? 'approve' as const : 'deny' as const
                 const enableTasks = params.enableTasks === true
+                // Omitted Tier A fields keep their stored value so older clients cannot reset them.
+                const allowAppMessages = (params.allowAppMessages ?? existing?.allowAppMessages) === 'deny' ? 'deny' as const : 'approve' as const
+                const elicitation = (params.elicitation ?? existing?.elicitation) === 'deny' ? 'deny' as const : 'form' as const
+                const maxMessageBytes = params.maxMessageBytes !== undefined
+                  ? Math.floor(params.maxMessageBytes as number)
+                  : existing?.maxMessageBytes
+                const reconnectOptions = params.reconnectOptions !== undefined
+                  ? params.reconnectOptions
+                  : existing?.reconnectOptions
                 const shouldClearOAuth = originChanged || (Boolean(existing?.oauth) && nextOAuth === undefined)
 
                 const candidateConfig: RemoteServerConfig = {
@@ -544,8 +576,10 @@ export function apply(ctx: Context, config: Config) {
                   ...(nextOAuth !== undefined ? { oauth: nextOAuth } : {}),
                   ...(toolCallTimeoutMs !== undefined ? { toolCallTimeoutMs } : {}),
                   allowAppToolCalls,
-                  allowAppMessages: 'approve',
-                  elicitation: 'form',
+                  allowAppMessages,
+                  elicitation,
+                  ...(maxMessageBytes !== undefined ? { maxMessageBytes } : {}),
+                  ...(reconnectOptions !== undefined ? { reconnectOptions: reconnectOptions as RemoteServerConfig['reconnectOptions'] } : {}),
                   enableTasks,
                   allowedPermissions: [],
                   allowedVars: [],
@@ -555,6 +589,36 @@ export function apply(ctx: Context, config: Config) {
                 try {
                   const saved = configStore.upsert(srvName, candidateConfig)
                   await pool.upsertServer(srvName, saved, { clearOAuth: shouldClearOAuth })
+                  notifyUiToolsChanged()
+                  const status = pool.getStatusSnapshot().find(s => s.name === srvName)
+                  return { ok: true as const, value: { server: status } }
+                } catch (err) {
+                  return failure('bad-request', err instanceof Error ? err.message : String(err))
+                }
+              })
+            }
+
+            case 'servers/import-yaml': {
+              const srvName = typeof params.name === 'string' ? params.name.trim() : ''
+              try {
+                validateServerName(srvName)
+              } catch (err) {
+                return failure('bad-request', err instanceof Error ? err.message : String(err))
+              }
+              if (!yamlServerNames.has(srvName)) {
+                return failure('not-found', `Server "${srvName}" is not a YAML server`)
+              }
+              const yamlCfg = yamlConfigs[srvName]
+              const blocker = yamlImportBlocker(yamlCfg)
+              if (blocker || !yamlCfg || yamlCfg.transport === 'stdio') {
+                return failure('forbidden', `Server "${srvName}" cannot be imported: ${blocker ?? 'not a remote server'}`)
+              }
+              return withServerConfigLock(srvName, async () => {
+                try {
+                  await validateRemoteUrl(yamlCfg.url)
+                  const saved = configStore.upsert(srvName, { ...yamlCfg, source: 'ui' })
+                  yamlServerNames.delete(srvName)
+                  await pool.upsertServer(srvName, saved, { clearOAuth: false })
                   notifyUiToolsChanged()
                   const status = pool.getStatusSnapshot().find(s => s.name === srvName)
                   return { ok: true as const, value: { server: status } }
@@ -653,6 +717,7 @@ export function apply(ctx: Context, config: Config) {
       'servers/probe',
       'servers/config',
       'servers/upsert',
+      'servers/import-yaml',
       'servers/remove',
       'resources/list',
       'resources/read',
@@ -715,6 +780,8 @@ export function apply(ctx: Context, config: Config) {
       notifyUiToolsChanged()
       return { status: 200, html: OAUTH_CALLBACK_HTML('Authorization complete. You can close this window.') }
     }
+
+    pool.setOAuthCallbackHandler(handleOAuthCallback)
 
     // Hit by a real browser navigation from the authorization server, not
     // by the app's own RPC client — a plain GET returning HTML, not a JSON

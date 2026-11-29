@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientConnectionRpc } from './McpAppToolView'
+import { useSurfaceColors } from './surface'
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -52,7 +53,11 @@ export interface MaskedUiServerConfig {
   oauth?: true | MaskedOAuthConfig
   toolCallTimeoutMs?: number
   allowAppToolCalls: 'deny' | 'approve'
+  allowAppMessages?: 'deny' | 'approve'
+  elicitation?: 'deny' | 'form'
   enableTasks: boolean
+  maxMessageBytes?: number
+  reconnectOptions?: { maxRetries?: number; initialDelayMs?: number; maxDelayMs?: number; backoffFactor?: number }
   hasExternalUrl?: boolean
 }
 
@@ -119,6 +124,7 @@ function initialAuthMode(cfg?: MaskedUiServerConfig): AuthMode {
 }
 
 export function AddConnectorModal({ connection, mode, initialConfig, onClose, onSaved }: AddConnectorModalProps) {
+  const surface = useSurfaceColors()
   const isEdit = mode === 'edit' && Boolean(initialConfig)
 
   const [step, setStep] = useState<'url' | 'configure'>(isEdit ? 'configure' : 'url')
@@ -162,6 +168,11 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
   )
   const [allowAppToolCalls, setAllowAppToolCalls] = useState<'deny' | 'approve'>(initialConfig?.allowAppToolCalls ?? 'deny')
   const [enableTasks, setEnableTasks] = useState(initialConfig?.enableTasks ?? false)
+  const [allowAppMessages, setAllowAppMessages] = useState<'deny' | 'approve'>(initialConfig?.allowAppMessages ?? 'approve')
+  const [elicitation, setElicitation] = useState<'deny' | 'form'>(initialConfig?.elicitation ?? 'form')
+  const [maxRetriesInput, setMaxRetriesInput] = useState(() =>
+    initialConfig?.reconnectOptions?.maxRetries !== undefined ? String(initialConfig.reconnectOptions.maxRetries) : ''
+  )
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -245,6 +256,17 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
       parsedTimeout = Math.floor(n)
     }
 
+    let parsedMaxRetries: number | undefined
+    const trimmedRetries = maxRetriesInput.trim()
+    if (trimmedRetries.length > 0) {
+      const n = Number(trimmedRetries)
+      if (!Number.isFinite(n) || n < 0) {
+        setError('Reconnect attempts must be zero or a positive number')
+        return
+      }
+      parsedMaxRetries = Math.floor(n)
+    }
+
     let headers: Record<string, string> | undefined
     const preserveHeaderKeys: string[] = []
     if (activeAuth === 'header') {
@@ -306,7 +328,12 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
         oauth,
         ...(parsedTimeout !== undefined ? { toolCallTimeoutMs: parsedTimeout } : {}),
         allowAppToolCalls,
+        allowAppMessages,
+        elicitation,
         enableTasks,
+        ...(parsedMaxRetries !== undefined
+          ? { reconnectOptions: { ...(initialConfig?.reconnectOptions ?? {}), maxRetries: parsedMaxRetries } }
+          : {}),
       })
       if (!res.ok) {
         setError(res.error.message)
@@ -396,7 +423,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
         role="dialog"
         aria-modal="true"
         aria-labelledby="dsh-mcp-connector-modal-title"
-        style={DIALOG_STYLE}
+        style={{ ...DIALOG_STYLE, ...surface }}
       >
         <style>{MODAL_STYLE_CSS}</style>
         <div style={HEADER_STYLE}>
@@ -687,6 +714,46 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       <option value="approve">Approve (prompt per call)</option>
                     </select>
                   </div>
+                  <div style={FIELD_STYLE}>
+                    <label htmlFor="dsh-mcp-connector-app-messages" style={LABEL_STYLE}>App messages to the agent</label>
+                    <select
+                      id="dsh-mcp-connector-app-messages"
+                      value={allowAppMessages}
+                      onChange={e => setAllowAppMessages(e.target.value as 'deny' | 'approve')}
+                      disabled={busy}
+                      style={INPUT_STYLE}
+                    >
+                      <option value="approve">Approve (ask first)</option>
+                      <option value="deny">Deny (blocked)</option>
+                    </select>
+                  </div>
+                  <div style={FIELD_STYLE}>
+                    <label htmlFor="dsh-mcp-connector-elicitation" style={LABEL_STYLE}>Server questions (elicitation)</label>
+                    <select
+                      id="dsh-mcp-connector-elicitation"
+                      value={elicitation}
+                      onChange={e => setElicitation(e.target.value as 'deny' | 'form')}
+                      disabled={busy}
+                      style={INPUT_STYLE}
+                    >
+                      <option value="form">Form (shown inside DSH)</option>
+                      <option value="deny">Deny (blocked)</option>
+                    </select>
+                  </div>
+                  <div style={FIELD_STYLE}>
+                    <label htmlFor="dsh-mcp-connector-max-retries" style={LABEL_STYLE}>Reconnect attempts</label>
+                    <input
+                      id="dsh-mcp-connector-max-retries"
+                      type="number"
+                      min={0}
+                      value={maxRetriesInput}
+                      onChange={e => setMaxRetriesInput(e.target.value)}
+                      placeholder="5 (default)"
+                      disabled={busy}
+                      className="mcpModalControl"
+                      style={INPUT_STYLE}
+                    />
+                  </div>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer' }}>
                     <input
                       type="checkbox"
@@ -771,8 +838,8 @@ const DIALOG_STYLE: React.CSSProperties = {
   overflowY: 'auto',
   borderRadius: 'var(--dsw-radius-lg, 14px)',
   border: '1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.16))',
-  background: 'var(--dsw-alias-bg-elevated, #ffffff)',
-  color: 'var(--dsw-alias-label-primary, #111827)',
+  background: 'var(--dsw-alias-bg-elevated, Canvas)',
+  color: 'var(--dsw-alias-label-primary, CanvasText)',
   boxShadow: '0 16px 40px rgba(0, 0, 0, 0.2)',
   padding: 20,
   fontSize: 13,
