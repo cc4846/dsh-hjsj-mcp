@@ -133,6 +133,9 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
   const [transport, setTransport] = useState<'streamable-http' | 'sse'>(initialConfig?.transport ?? 'streamable-http')
   const [authMode, setAuthMode] = useState<AuthMode>(() => initialAuthMode(initialConfig))
   const [hasExternalUrl, setHasExternalUrl] = useState(() => initialConfig?.hasExternalUrl ?? true)
+  // Stored headers are kept when saving in an OAuth mode (a connector can carry
+  // both); this is the escape hatch that lets the user drop one deliberately.
+  const [droppedHeaderKeys, setDroppedHeaderKeys] = useState<string[]>([])
   const [probeError, setProbeError] = useState<string | null>(null)
 
   // Header / Bearer auth state
@@ -275,10 +278,11 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
     // the host restore them from the stored config. Choosing `none` is an
     // explicit request for no authentication and clears them instead.
     const storedHeaderKeys = Object.keys(initialConfig?.headers ?? {})
+    const keptStoredHeaderKeys = storedHeaderKeys.filter(k => !droppedHeaderKeys.includes(k))
     const preservesStoredHeaders = activeAuth !== 'header' && activeAuth !== 'none' && !originChanged
-    if (preservesStoredHeaders && storedHeaderKeys.length > 0) {
-      headers = Object.fromEntries(storedHeaderKeys.map(k => [k, '']))
-      preserveHeaderKeys.push(...storedHeaderKeys)
+    if (preservesStoredHeaders && keptStoredHeaderKeys.length > 0) {
+      headers = Object.fromEntries(keptStoredHeaderKeys.map(k => [k, '']))
+      preserveHeaderKeys.push(...keptStoredHeaderKeys)
     }
     if (activeAuth === 'header') {
       headers = {}
@@ -416,9 +420,18 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
   }
 
   const removeHeaderRow = (id: number) => {
+    // Deleting a row for a stored header also drops it from the stored set, so
+    // switching to an OAuth mode cannot re-list (and silently re-send) a header
+    // the user just deleted from the header view.
+    const removed = headerEntries.find(item => item.id === id)
+    const removedKey = removed?.key.trim()
+    if (removedKey && Object.hasOwn(initialConfig?.headers ?? {}, removedKey)) {
+      setDroppedHeaderKeys(prev => prev.includes(removedKey) ? prev : [...prev, removedKey])
+    }
     setHeaderEntries(prev => prev.filter(item => item.id !== id))
   }
 
+  const storedHeaderKeysForUi = Object.keys(initialConfig?.headers ?? {})
   const showExternalUrlNotice = (authMode === 'oauth-dcr' || authMode === 'oauth-static') && !hasExternalUrl
 
   return (
@@ -574,6 +587,36 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                 <option value="oauth-m2m">OAuth (Client credentials / M2M)</option>
               </select>
             </div>
+
+            {authMode !== 'header' && authMode !== 'none' && storedHeaderKeysForUi.length > 0 ? (
+              <div style={FIELD_STYLE} data-mcp-apps-stored-headers>
+                <span style={LABEL_STYLE}>Stored request headers</span>
+                {storedHeaderKeysForUi.map(key => {
+                  const dropped = droppedHeaderKeys.includes(key)
+                  return (
+                    <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                      <code style={{ flex: '1 1 auto' }}>{key}</code>
+                      <span style={{ color: 'var(--dsw-alias-label-secondary, #4b5563)' }}>
+                        {dropped ? 'will be removed' : originChanged ? 'cleared (URL origin changed)' : 'kept on save'}
+                      </span>
+                      {!originChanged ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-label={`${dropped ? 'Keep' : 'Remove'} stored header ${key}`}
+                          onClick={() => setDroppedHeaderKeys(prev => dropped ? prev.filter(k => k !== key) : [...prev, key])}
+                          className="mcpConnLink"
+                          style={LINK_BTN_STYLE}
+                          data-mcp-apps-toggle-header={key}
+                        >
+                          {dropped ? 'Keep' : 'Remove'}
+                        </button>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
 
             {showExternalUrlNotice ? (
               <div style={WARNING_BOX_STYLE} role="note" data-mcp-apps-external-url-hint>

@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.1] - 2026-11-29
+
+Follow-up to the 0.3.0 review — the connectors UI no longer offers actions the host refuses, and stored headers are visible and removable while an OAuth mode is selected — plus a hostable version of the all-in-one demo server.
+
+### Added
+
+- **Per-header removal while an OAuth mode is selected.** A connector can carry both custom headers and OAuth (YAML import allows it), and the dialog now lists those stored headers with a `Remove`/`Keep` control. Removing one drops only that header on save; keeping it re-sends the masked value through `preserveHeaderKeys`. Previously the choice was all-or-nothing: keep every header, or switch to `none` and lose OAuth with it.
+- **The all-in-one demo server can be hosted.** `deploy/cloudflare-demo` ports the bundled demo to Cloudflare Workers (a Durable Object per MCP session, an auth Durable Object for tokens, and a storage-backed task store driven by alarms), so the OAuth `client_credentials` flow, form/URL/out-of-band (`-32042`) elicitation, and task status/cancel can be tried without running anything locally. The README documents the hosted endpoint, its public-demo caveat, and both local and self-hosted options; the local demo server, its smoke test, and the screenshot capture script are now tracked.
+
+### Changed
+
+- **`Remove` is suppressed for a connector that still has a `cordis.patch.yml` entry**, including after import. `servers/status` reports `yamlDefined`, and the menu shows a "Remove (YAML entry first)" item that keeps the usual keyboard navigation but explains the blocker instead of removing: it opens a dialog stating the YAML entry must be deleted and disables its confirm button. Ordinary UI-managed servers behave as before.
+
+### Fixed
+
+- **The test suite no longer collects stale in-repo worktree copies.** `.claude/worktrees/**` held a second copy of this suite, so ~18 spec files ran twice and the reported test count was inflated; `vitest.config.ts` now excludes it.
+
+**Known limitations:** unchanged from 0.3.0.
+
 ## [0.3.0] - 2026-11-29
 
 Adds an **MCP Servers** management interface: remote connectors can be added, edited, and removed from DSH without editing `cordis.patch.yml`, and browser OAuth no longer requires `externalUrl`.
@@ -232,6 +251,7 @@ Initial release: Universal MCP Apps (SEP-1865) host & UI plugin for DeepSeek Har
 
 [v0.1.0](https://github.com/katticot/dsh-mcp-apps/releases/tag/v0.1.0)
 
+[0.3.1]: https://github.com/katticot/dsh-mcp-apps/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.7...v0.3.0
 [0.2.7]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.5...v0.2.6

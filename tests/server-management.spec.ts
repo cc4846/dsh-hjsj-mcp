@@ -340,6 +340,70 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
       expect((await call('servers/import-yaml', { name: 'nope' })).ok).toBe(false)
     })
 
+    it('preserves only the stored headers named in preserveHeaderKeys', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockResolvedValue(undefined as any)
+      const { call } = makeRpcHarness()
+      const store = new ServerConfigStore()
+
+      await call('servers/upsert', {
+        name: 'multi',
+        transport: 'streamable-http',
+        url: 'https://mcp.example.com/mcp',
+        headers: { Authorization: 'Bearer aaa', 'X-Api-Key': 'bbb' },
+      })
+      expect(store.get('multi')?.headers).toEqual({ Authorization: 'Bearer aaa', 'X-Api-Key': 'bbb' })
+
+      // Both keys arrive masked-empty, but only one is preserved: the other is
+      // the "drop this stored header" case, and a gate that ignored the list
+      // would silently put it back.
+      await call('servers/upsert', {
+        name: 'multi',
+        transport: 'streamable-http',
+        url: 'https://mcp.example.com/mcp',
+        headers: { Authorization: '', 'X-Api-Key': '' },
+        preserveHeaderKeys: ['Authorization'],
+      })
+      expect(store.get('multi')?.headers).toEqual({ Authorization: 'Bearer aaa' })
+    })
+
+    it('reports yamlDefined so the UI never offers a removal the host refuses', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockResolvedValue(undefined as any)
+      const harness = makeRpcHarness(yaml)
+
+      const before = (await harness.call('servers/status', {})).value as Array<{ name: string; yamlDefined?: boolean }>
+      expect(before.find(s => s.name === 'plain')?.yamlDefined).toBe(true)
+
+      expect((await harness.call('servers/import-yaml', { name: 'plain' })).ok).toBe(true)
+      const after = (await harness.call('servers/status', {})).value as Array<{ name: string; yamlDefined?: boolean }>
+      expect(after.find(s => s.name === 'plain')?.yamlDefined).toBe(true)
+
+      // A UI-only server is still removable.
+      await harness.call('servers/upsert', { name: 'uionly', transport: 'streamable-http', url: 'https://mcp.example.com/mcp' })
+      const withUi = (await harness.call('servers/status', {})).value as Array<{ name: string; yamlDefined?: boolean }>
+      expect(withUi.find(s => s.name === 'uionly')?.yamlDefined).toBeUndefined()
+    })
+
+    it('still refuses removal after an unload/reload of the plugin', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockResolvedValue(undefined as any)
+
+      const first = makeRpcHarness(yaml)
+      expect((await first.call('servers/import-yaml', { name: 'plain' })).ok).toBe(true)
+      await first.unload()
+
+      // `yamlDefinedNames` is rebuilt from config on apply, so a reloaded plugin
+      // must still know the YAML entry exists.
+      const second = makeRpcHarness(yaml)
+      const remove = await second.call('servers/remove', { server: 'plain' })
+      expect(remove.ok).toBe(false)
+      expect(remove.ok === false && remove.error.message).toContain('cordis.patch.yml')
+    })
+
     it('reports hasExternalUrl from config.externalUrl so remote-browser sign-in stays warned', async () => {
       vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
       vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
@@ -476,6 +540,38 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
       }])
       expect(JSON.stringify(cfgRes)).not.toContain('top-secret-token')
       expect(JSON.stringify(cfgRes)).not.toContain('csec-1')
+
+      // 2b. Same-origin edit that keeps only one stored header drops the other
+      const subsetRes = await call('servers/upsert', {
+        name: 'linear',
+        transport: 'streamable-http',
+        url: 'https://mcp.linear.app/v2/mcp',
+        headers: { Authorization: '' },
+        preserveHeaderKeys: ['Authorization'],
+        oauth: { grantType: 'authorization_code', clientId: 'cid-1', preserveClientSecret: true },
+      })
+      expect(subsetRes.ok).toBe(true)
+      expect(store.get('linear')?.headers).toEqual({ Authorization: 'Bearer top-secret-token' })
+
+      // and a save that omits a stored key entirely removes just that key
+      await call('servers/upsert', {
+        name: 'linear',
+        transport: 'streamable-http',
+        url: 'https://mcp.linear.app/v2/mcp',
+        headers: { 'X-Trace': '' },
+        preserveHeaderKeys: ['X-Trace'],
+        oauth: { grantType: 'authorization_code', clientId: 'cid-1', preserveClientSecret: true },
+      })
+      expect(store.get('linear')?.headers).toBeUndefined()
+
+      // restore the header so the masked-preserve case below starts from a known state
+      await call('servers/upsert', {
+        name: 'linear',
+        transport: 'streamable-http',
+        url: 'https://mcp.linear.app/v2/mcp',
+        headers: { Authorization: 'Bearer top-secret-token' },
+        oauth: { grantType: 'authorization_code', clientId: 'cid-1', preserveClientSecret: true },
+      })
 
       // 3. Same-origin edit (path change) with masked '' header and omitted clientSecret preserves both
       const sameOriginRes = await call('servers/upsert', {
