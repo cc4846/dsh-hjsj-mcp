@@ -284,6 +284,113 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
     })
   })
 
+  describe('YAML import to UI (Tier A only)', () => {
+    const yaml = {
+      servers: {
+        plain: { transport: 'streamable-http', url: 'https://mcp.example.com/mcp', allowAppToolCalls: 'approve' },
+        envsecret: { transport: 'streamable-http', url: 'https://mcp.example.com/mcp', headers: { 'x-api-key': '${EXA_API_KEY}' } },
+        withvars: { transport: 'streamable-http', url: 'https://mcp.example.com/mcp', allowedVars: ['EXA_API_KEY'] },
+        local: { transport: 'stdio', command: 'node', args: [] },
+        loud: { transport: 'streamable-http', url: 'https://mcp.example.com/mcp', allowAppToolCalls: 'allow' },
+      },
+    }
+
+    it('reports a blocker for each privileged YAML server and none for a plain one', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'waitForInitialSync').mockResolvedValue(undefined as any)
+      const { call } = makeRpcHarness(yaml)
+      const status = (await call('servers/status', {})).value as Array<{ name: string; yamlImportBlocker?: string | null }>
+      const by = Object.fromEntries(status.map(s => [s.name, s.yamlImportBlocker]))
+      expect(by.plain).toBeNull()
+      for (const n of ['envsecret', 'withvars', 'local', 'loud']) expect(typeof by[n]).toBe('string')
+    })
+
+    it('imports a plain server, lets the UI edit it, and refuses removal while the YAML entry exists', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockResolvedValue(undefined as any)
+      const { call } = makeRpcHarness(yaml)
+      expect((await call('servers/upsert', { name: 'plain', transport: 'sse', url: 'https://mcp.example.com/sse' })).ok).toBe(false)
+
+      const res = await call('servers/import-yaml', { name: 'plain' })
+      expect(res.ok).toBe(true)
+      expect(new ServerConfigStore().get('plain')).toMatchObject({ url: 'https://mcp.example.com/mcp', source: 'ui', allowAppToolCalls: 'approve' })
+      expect((await call('servers/import-yaml', { name: 'plain' })).ok).toBe(false)
+      expect((await call('servers/upsert', { name: 'plain', transport: 'streamable-http', url: 'https://mcp.example.com/mcp' })).ok).toBe(true)
+
+      // Import leaves the cordis.patch.yml entry on disk, so removal must be
+      // refused rather than deleting only the UI copy and resurrecting the
+      // server as `source: 'yaml'` on the next start.
+      const remove = await call('servers/remove', { server: 'plain' })
+      expect(remove.ok).toBe(false)
+      expect(remove.ok === false && remove.error.message).toContain('cordis.patch.yml')
+      expect(new ServerConfigStore().get('plain')).toBeTruthy()
+    })
+
+    it('refuses to import privileged or unknown servers', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      const { call } = makeRpcHarness(yaml)
+      for (const n of ['envsecret', 'withvars', 'local', 'loud']) {
+        const r = await call('servers/import-yaml', { name: n })
+        expect(r.ok).toBe(false)
+        expect(new ServerConfigStore().has(n)).toBe(false)
+      }
+      expect((await call('servers/import-yaml', { name: 'nope' })).ok).toBe(false)
+    })
+
+    it('reports hasExternalUrl from config.externalUrl so remote-browser sign-in stays warned', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockResolvedValue(undefined as any)
+
+      // The loopback listener is not remotely reachable, so it must not count.
+      const withoutUrl = makeRpcHarness()
+      await withoutUrl.call('servers/upsert', { name: 'a', transport: 'streamable-http', url: 'https://mcp.example.com/mcp' })
+      expect((await withoutUrl.call('servers/config', null)).value[0].hasExternalUrl).toBe(false)
+
+      const withUrl = makeRpcHarness({ servers: {}, externalUrl: 'https://dsh.example.com' })
+      await withUrl.call('servers/upsert', { name: 'b', transport: 'streamable-http', url: 'https://mcp.example.com/mcp' })
+      expect((await withUrl.call('servers/config', null)).value[0].hasExternalUrl).toBe(true)
+    })
+
+    it('rejects header names and values containing control characters', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockResolvedValue(undefined as any)
+      const { call } = makeRpcHarness()
+      const base = { name: 'ctl', transport: 'streamable-http', url: 'https://mcp.example.com/mcp' }
+
+      for (const headers of [
+        { 'X-Bad\nName': 'value' },
+        { 'X-Bad\rName': 'value' },
+        { 'X-Bad\u0000Name': 'value' },
+        { 'X-Key': 'val\nue' },
+        { 'X-Key': 'val\rue' },
+        { 'X-Key': 'val\u0000ue' },
+      ]) {
+        const res = await call('servers/upsert', { ...base, headers })
+        expect(res.ok).toBe(false)
+      }
+      expect(new ServerConfigStore().has('ctl')).toBe(false)
+      expect((await call('servers/upsert', { ...base, headers: { 'X-Key': 'plain' } })).ok).toBe(true)
+    })
+
+    it('on next start the imported UI copy shadows the YAML entry; privileged YAML still wins', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'waitForInitialSync').mockResolvedValue(undefined as any)
+      const store = new ServerConfigStore()
+      store.upsert('plain', { transport: 'streamable-http', url: 'https://ui.example.com/mcp', source: 'ui' } as any)
+      store.upsert('withvars', { transport: 'streamable-http', url: 'https://ui.example.com/mcp', source: 'ui' } as any)
+      const { call } = makeRpcHarness(yaml)
+      const names = ((await call('servers/status', {})).value as Array<{ name: string; source?: string }>)
+      expect(names.find(s => s.name === 'plain')?.source).toBe('ui')
+      expect(names.find(s => s.name === 'withvars')?.source).toBe('yaml')
+    })
+  })
+
   describe('UI security boundaries & Host RPCs', () => {
     it('disables ${VAR} expansion for UI-managed servers', () => {
       process.env.DSH_TEST_SECRET = 'leaked-host-secret'
@@ -361,7 +468,10 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
           hasClientSecret: true,
         },
         allowAppToolCalls: 'approve',
+        allowAppMessages: 'approve',
+        elicitation: 'form',
         enableTasks: true,
+        // No `externalUrl` in this harness: the loopback listener must not count.
         hasExternalUrl: false,
       }])
       expect(JSON.stringify(cfgRes)).not.toContain('top-secret-token')
@@ -754,5 +864,38 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
         await new Promise<void>(resolve => server.close(() => resolve()))
       }
     })
+  })
+})
+
+describe('Tier A UI settings (sanitize + mask)', () => {
+  it('keeps restrictive/tuning settings and still rejects privileged values', async () => {
+    const { sanitizeUiServerConfig, maskUiServerConfig } = await import('../src/server-config-store')
+    const cfg = sanitizeUiServerConfig({
+      transport: 'streamable-http',
+      url: 'https://mcp.example.com/mcp',
+      allowAppMessages: 'deny',
+      elicitation: 'deny',
+      maxMessageBytes: 1024.9,
+      reconnectOptions: { maxRetries: 2, initialDelayMs: 0 },
+    })!
+    expect(cfg.allowAppMessages).toBe('deny')
+    expect(cfg.elicitation).toBe('deny')
+    expect(cfg.maxMessageBytes).toBe(1024)
+    expect(cfg.reconnectOptions).toEqual({ maxRetries: 2 })
+    const masked = maskUiServerConfig('s', cfg)
+    expect(masked).toMatchObject({ allowAppMessages: 'deny', elicitation: 'deny', maxMessageBytes: 1024, reconnectOptions: { maxRetries: 2 } })
+
+    const escalated = sanitizeUiServerConfig({
+      transport: 'streamable-http',
+      url: 'https://mcp.example.com/mcp',
+      allowAppMessages: 'allow',
+      elicitation: 'all',
+      allowedVars: ['X'],
+      allowedPermissions: ['camera'],
+    })!
+    expect(escalated.allowAppMessages).toBe('approve')
+    expect(escalated.elicitation).toBe('form')
+    expect(escalated.allowedVars).toEqual([])
+    expect(escalated.allowedPermissions).toEqual([])
   })
 })

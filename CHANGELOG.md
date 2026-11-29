@@ -4,6 +4,44 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-11-29
+
+Adds an **MCP Servers** management interface: remote connectors can be added, edited, and removed from DSH without editing `cordis.patch.yml`, and browser OAuth no longer requires `externalUrl`.
+
+### Added
+
+- **MCP Servers UI: add, edit, and remove remote connectors from DSH.** A connector table (search, connection-status filter, per-row actions menu, delete confirmation) renders in `plugins.bundle.config` on this plugin's own page and in a new top-level **MCP Servers** tab (`plugins.tab`, with `dsh-mcp-apps` attribution). Server status, retry, OAuth Connect/Disconnect, per-connector settings, and the tool list are reached from the same row.
+- **Add custom connector with probe-based detection.** A two-step dialog takes a name and URL, then probes the endpoint (`mcp-apps/servers/probe`): an SSRF-guarded `initialize` over streamable HTTP with an SSE `GET` fallback and a 5s timeout, resolving both transport and auth requirement. Servers needing no auth save directly, as do OAuth dynamic-registration servers on a host with `externalUrl` configured; anything else opens a configure step, which is also where a host without `externalUrl` is told that browser sign-in must happen on this machine.
+- **Five authentication modes in the UI.** None; bearer token or custom headers (secret values masked and preserved across edits through `preserveHeaderKeys`); OAuth dynamic client registration; OAuth static client; and OAuth `client_credentials` (M2M), whose secret is kept only while the URL origin is unchanged.
+- **UI-managed servers persist to `$DSH_HOME/mcp-apps/servers.json`.** Entries merge with `cordis.patch.yml` servers at startup, capped at 25, with slug-validated names and reserved-name rejection. `mcp-apps/servers/config` returns them masked: header and client secrets never leave the host, only their key names.
+- **Connector changes apply live.** `servers/upsert` and `servers/remove` start, stop, and re-register a server's connection in the running host, so adding, editing, or removing a connector needs no DSH restart or config reload.
+- **Per-connector settings, editable in the dialog.** App tool calls (`deny`/`approve`), app messages to the agent (`deny`/`approve`), server questions (`deny`/`form`), reconnect attempts, and `enableTasks` are stored and clamped on read; privileged values are rejected on write. A stored `maxMessageBytes` is preserved and clamped but has no dialog control.
+- **YAML import: move eligible servers into the UI store.** `servers/import-yaml` migrates a `cordis.patch.yml` server that uses no privileged setting. Ineligible servers stay listed as **YAML (advanced)** with the reason (stdio, `allowedVars`, `allowedPermissions`, `allow`-level app policies, URL elicitation, `${VAR}` references, or a URL the SSRF guard refuses).
+- **Removal is refused while a `cordis.patch.yml` entry still exists.** Import does not delete the YAML definition, so deleting only the UI copy would resurrect the server as a YAML server on the next start; `servers/remove` reports that the YAML entry must go first. Servers with no YAML entry are removed live.
+- **Browser OAuth without `externalUrl`.** A host-owned loopback listener (`src/transports/oauth-loopback.ts`) binds `127.0.0.1:53682` — falling back to an ephemeral port — and supplies the `redirect_uri` when `externalUrl` is unset. The authorization provider resolves that base lazily, so a provider created before the listener starts still works, and a stored registration for a different callback address is re-registered.
+- **Namespace-grouped tools drawer.** Tool lists group by dotted prefix (`spark.get_kpis` → `spark`) or shared underscore prefix (`powerhive_dashboard`, `powerhive_map` → `powerhive`), each collapsible, with a filter box.
+- **Host-theme-aware chrome.** Menu popovers and dialogs sample the host's computed text colour and pick between a light and a dark surface pair instead of hardcoding light values, so the connectors UI stays readable in dark mode. OAuth popups open with `noopener,noreferrer`, so a hostile authorize page cannot reach `window.opener`.
+
+### Changed
+
+- **Server status moved from the read-only detail section to the management UI.** The previous `plugins.detail.section` section is replaced by `plugins.bundle.config` plus the `plugins.tab` entry; the same server actions are now reachable there.
+- **`externalUrl` is optional for browser OAuth.** It still wins when configured — use it when DSH is served on a fixed public address — but the loopback listener covers the default local case. Because `127.0.0.1` resolves on the browser's own machine, the Add/Edit dialog now states that remote sign-in needs `externalUrl`, and `servers/config`/`servers/probe` report `hasExternalUrl` from the config rather than assuming it. It remains configurable only in `cordis.patch.yml`, since the callback address is fixed at client registration.
+
+### Security
+
+- **UI-managed servers are clamped to the safer policy set.** `allowAppToolCalls` and `allowAppMessages` top out at `'approve'`, `elicitation` at `'form'`, and `servers/upsert` rejects `allowAppToolCalls: 'allow'`, `allowAppMessages: 'allow'`, URL/all elicitation, `allowedVars`, `allowedPermissions`, stdio transports, and `externalUrl`. Those stay `cordis.patch.yml`-only.
+- **The redirect URI is never derived from an inbound request.** The loopback listener binds `127.0.0.1` only and supplies the redirect base itself, preserving the anti-spoofing property `externalUrl` enforced; `state` and PKCE are validated by the callback handler.
+- **Connector URLs are SSRF-checked at save, probe, and import.** `http://` is accepted on loopback only, URLs with embedded credentials are rejected, cloud-metadata hostnames are blocked, and resolved IPs are checked against private ranges. Import blocker messages never echo the URL.
+- **Editing a server's URL origin clears its credentials.** Stored headers, client secret, and OAuth tokens are dropped when the origin changes; unrelated edits keep masked secrets instead of requiring them to be re-entered.
+- **Header values reject control characters.** Header names and values containing CR, LF, or NUL are refused rather than reaching a transport.
+
+### Fixed
+
+- **Masked secrets survive unrelated edits.** Changing a timeout, policy, or reconnect count no longer requires re-entering a masked header or client secret.
+- **Reconnect no longer renders light-on-white in dark mode.** Action buttons and popovers inherit host surfaces.
+
+**Known limitations:** The connectors UI is host-local and shares the `/api` trust boundary. It deliberately cannot express `allow`-level app policies, URL elicitation, `allowedVars`, `allowedPermissions`, or stdio servers. UI-managed servers cannot reach private-network hosts at all — the SSRF guard runs per request — so intranet MCP servers must stay in YAML. A connector imported from YAML cannot be removed from the UI until its `cordis.patch.yml` entry is deleted. If port `53682` is occupied, the listener falls back to an ephemeral port, which changes the redirect URI and forces re-registration of the OAuth client. With no `externalUrl`, browser OAuth only completes for a browser on the DSH host. `enableTasks` still uses the SDK's experimental tasks API. `servers.json` stores header values and OAuth client secrets in plaintext, protected by `0700`/`0600` permissions.
+
 ## [0.2.7] - 2026-11-29
 
 Adds [MCP Elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) (`form` + `url` modes), opt-in [MCP Tasks](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks), and [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) from [MCP Extensions](https://modelcontextprotocol.io/extensions/overview).
@@ -194,6 +232,7 @@ Initial release: Universal MCP Apps (SEP-1865) host & UI plugin for DeepSeek Har
 
 [v0.1.0](https://github.com/katticot/dsh-mcp-apps/releases/tag/v0.1.0)
 
+[0.3.0]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.7...v0.3.0
 [0.2.7]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/katticot/dsh-mcp-apps/compare/v0.2.4...v0.2.5

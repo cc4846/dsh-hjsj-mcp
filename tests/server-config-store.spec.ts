@@ -160,6 +160,8 @@ describe('ServerConfigStore & getDshDataDir', () => {
         scopes: ['read'],
       },
       allowAppToolCalls: 'approve',
+      allowAppMessages: 'approve',
+      elicitation: 'form',
       enableTasks: true,
     })
     expect(JSON.stringify(masked)).not.toContain('secret-token')
