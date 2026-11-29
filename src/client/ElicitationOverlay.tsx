@@ -189,7 +189,7 @@ export function buildFormContent(
 
   for (const [name, property] of Object.entries(schema.properties)) {
     if (!isUsablePropertyName(name) || !property || typeof property !== 'object') continue
-    const stored = values[name]
+    const stored = Object.hasOwn(values, name) ? values[name] : undefined
     // `"   "` is an empty answer, not the number 0.
     const raw = typeof stored === 'string' ? stored.trim() : stored
     const label = property.title || name
@@ -243,14 +243,15 @@ export function buildFormContent(
  */
 export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS }: ElicitationOverlayProps) {
   const [pending, setPending] = useState<PendingElicitation[]>([])
-  const [values, setValues] = useState<Record<string, unknown>>({})
+  const [values, setValues] = useState<Record<string, unknown>>(() => Object.create(null) as Record<string, unknown>)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [urlOpened, setUrlOpened] = useState(false)
   const firstControlRef = useRef<HTMLInputElement | HTMLSelectElement | HTMLButtonElement | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
-  /** Monotonic counters: a list response that started before a local answer must not resurrect it. */
+  /** Monotonic counters: out-of-order or pre-answer list responses must not overwrite newer state. */
   const refreshSeqRef = useRef(0)
+  const lastAppliedSeqRef = useRef(0)
   const mutationSeqRef = useRef(0)
 
   const refresh = useCallback(async () => {
@@ -258,11 +259,13 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
     refreshSeqRef.current = startedAt
     try {
       const res = await connection.rpc.call('/api', 'mcp-apps/elicitation/list', null)
-      // Discard a response that raced a respond()/settle: the host list it
-      // reflects still contains the request the human just answered.
-      if (mutationSeqRef.current >= startedAt) return
+      // Discard a response that started before a newer applied snapshot or
+      // raced a respond()/settle: the host list it reflects is stale or
+      // still contains the request the human just answered.
+      if (startedAt <= lastAppliedSeqRef.current || startedAt <= mutationSeqRef.current) return
       if (!res.ok) return
       if (!Array.isArray(res.value)) return
+      lastAppliedSeqRef.current = startedAt
       setPending(res.value.map(parsePendingElicitation).filter((item): item is PendingElicitation => item !== null))
     } catch {
       // A poll failure (e.g. host not ready yet) must stay silent: the next one retries.
@@ -320,9 +323,9 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
 
   const respond = async (action: ElicitationAction, content?: Record<string, ElicitationValue>) => {
     if (!current || submitting) return
-    // Bumped before the round-trip so any list refresh already in flight is
+    // Recorded before the round-trip so any list refresh already in flight is
     // discarded rather than re-inserting the request being answered.
-    mutationSeqRef.current = refreshSeqRef.current + 1
+    mutationSeqRef.current = refreshSeqRef.current
     setSubmitting(true)
     setError(null)
     try {
@@ -336,12 +339,14 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
         // `notifications/elicitation/complete` that removed it while this
         // dialog was still on screen) is not an error: just drop it locally.
         if (/unknown or expired elicitation request/i.test(res.error.message)) {
+          mutationSeqRef.current = refreshSeqRef.current
           setPending(prev => prev.filter(item => item.requestId !== current.requestId))
           return
         }
         setError(res.error.message)
         return
       }
+      mutationSeqRef.current = refreshSeqRef.current
       setPending(prev => prev.filter(item => item.requestId !== current.requestId))
       void refresh()
     } catch (err) {
@@ -444,7 +449,7 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
             values={values}
             disabled={submitting}
             firstControlRef={firstControlRef}
-            onChange={(name, value) => setValues(prev => ({ ...prev, [name]: value }))}
+            onChange={(name, value) => setValues(prev => Object.assign(Object.create(null), prev, { [name]: value }) as Record<string, unknown>)}
             onSubmitEnter={handleSubmit}
           />
         )}
@@ -511,6 +516,7 @@ function FormFields({ requestId, schema, values, disabled, firstControlRef, onCh
     <div style={FORM_STYLE} data-elicitation-form>
       {properties.map(([name, property], index) => {
         const id = `dsh-mcp-elicitation-${requestId}-${index}`
+        const fieldValue = Object.hasOwn(values, name) ? values[name] : undefined
         const label = property.title || name
         const labelText = (
           <label htmlFor={id} style={LABEL_STYLE}>
@@ -527,7 +533,7 @@ function FormFields({ requestId, schema, values, disabled, firstControlRef, onCh
               <input
                 id={id}
                 type="checkbox"
-                checked={values[name] === true}
+                checked={fieldValue === true}
                 disabled={disabled}
                 ref={firstRef ? node => { firstControlRef.current = node } : undefined}
                 onChange={event => onChange(name, event.target.checked)}
@@ -543,7 +549,7 @@ function FormFields({ requestId, schema, values, disabled, firstControlRef, onCh
 
         if (property.type === 'array') {
           const options = itemOptionsFor(property)
-          const selected = Array.isArray(values[name]) ? (values[name] as string[]) : []
+          const selected = Array.isArray(fieldValue) ? (fieldValue as string[]) : []
           if (options) {
             return (
               <fieldset key={name} style={FIELDSET_STYLE} disabled={disabled}>
@@ -587,11 +593,11 @@ function FormFields({ requestId, schema, values, disabled, firstControlRef, onCh
                 id={id}
                 style={INPUT_STYLE}
                 disabled={disabled}
-                value={typeof values[name] === 'string' ? (values[name] as string) : ''}
+                value={typeof fieldValue === 'string' ? (fieldValue as string) : ''}
                 ref={firstRef ? node => { firstControlRef.current = node } : undefined}
                 onChange={event => onChange(name, event.target.value)}
               >
-                {options.some(option => option.value === values[name]) ? null : <option value="">Select…</option>}
+                {options.some(option => option.value === fieldValue) ? null : <option value="">Select…</option>}
                 {options.map(option => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
@@ -621,7 +627,7 @@ function FormFields({ requestId, schema, values, disabled, firstControlRef, onCh
               type={inputType}
               style={INPUT_STYLE}
               disabled={disabled}
-              value={values[name] === undefined ? '' : String(values[name])}
+              value={fieldValue === undefined ? '' : String(fieldValue)}
               min={property.minimum}
               max={property.maximum}
               step={property.type === 'integer' ? 1 : undefined}

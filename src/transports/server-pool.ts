@@ -665,6 +665,7 @@ export class ServerPool {
       args: args ?? {},
       enableTasks: serverConfig?.enableTasks === true,
       timeout: resolveHumanInteractionTimeout(serverConfig, this.config.defaultTimeoutMs),
+      cancelTimeoutMs: resolveToolCallTimeoutMs(serverConfig, this.config.defaultTimeoutMs),
       signal,
     })
   }

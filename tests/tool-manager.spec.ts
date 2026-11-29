@@ -799,4 +799,87 @@ describe('task-aware execution (adversarial audit)', () => {
     expect(callToolStream).toHaveBeenCalledTimes(1)
     expect(callTool).not.toHaveBeenCalled()
   })
+
+  it('uses toolCallTimeoutMs (not human interaction timeout) at both cancelTask call sites', async () => {
+    const cancelTask = vi.fn(async () => ({}))
+    let releaseSecond!: () => void
+    const secondGate = new Promise<void>(resolve => { releaseSecond = resolve })
+    let attempt = 0
+    const callToolStream = vi.fn((_params: unknown, _schema: unknown, options: { signal?: AbortSignal }) => {
+      attempt++
+      if (attempt === 1) {
+        return (async function* () {
+          yield { type: 'taskCreated', task: makeTask('t-abort') }
+          await new Promise((_resolve, reject) => {
+            options.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+          })
+        })()
+      }
+      return (async function* () {
+        yield { type: 'taskCreated', task: makeTask('t-manual') }
+        await secondGate
+        yield { type: 'result', result: { content: [{ type: 'text', text: 'ok' }] } }
+      })()
+    })
+
+    const taskStore = new TaskStore()
+    const { registered } = makeHarness({
+      tools: [{ name: 'slow', inputSchema: { type: 'object' }, execution: { taskSupport: 'required' } } as Tool],
+      client: { experimental: { tasks: { callToolStream, cancelTask } }, callTool: vi.fn() },
+      serverConfig: { enableTasks: true, toolCallTimeoutMs: 5000 },
+      taskStore,
+    })
+
+    // 1. Abort-driven cancellation uses toolCallTimeoutMs (5000), while callToolStream gets 300_000.
+    const controller = new AbortController()
+    const abortedCall = registered[0].execute({}, { signal: controller.signal })
+    await vi.waitFor(() => expect(taskStore.list()).toHaveLength(1))
+    expect((callToolStream.mock.calls[0] as unknown as [unknown, unknown, Record<string, unknown>])[2])
+      .toEqual(expect.objectContaining({ timeout: 300_000 }))
+    controller.abort()
+    await expect(abortedCall).rejects.toThrow()
+    expect(cancelTask).toHaveBeenCalledWith('t-abort', { timeout: 5000 })
+
+    // 2. Manual TaskStore.cancel() callback also uses toolCallTimeoutMs (5000).
+    const manualCall = registered[0].execute({})
+    await vi.waitFor(() => expect(taskStore.list()).toHaveLength(1))
+    await taskStore.cancel('srv', 't-manual')
+    expect(cancelTask).toHaveBeenCalledWith('t-manual', { timeout: 5000 })
+
+    releaseSecond()
+    await manualCall
+  })
+
+  it('finishes the task row and removes it from abort cancellation before waiting on -32042 URL elicitation', async () => {
+    const broker = new ElicitationBroker({ policyFor: () => 'all', timeoutMs: 5000 })
+    const cancelTask = vi.fn(async () => ({}))
+    const authError = new UrlElicitationRequiredError([
+      { mode: 'url', message: 'authorize', elicitationId: 'e1', url: 'https://example.com/auth' },
+    ])
+    const callToolStream = vi.fn(() => (async function* () {
+      yield { type: 'taskCreated', task: makeTask('t-before-url') }
+      throw authError
+    })())
+    const taskStore = new TaskStore()
+
+    const { registered } = makeHarness({
+      tools: [{ name: 'slow', inputSchema: { type: 'object' }, execution: { taskSupport: 'required' } } as Tool],
+      client: { experimental: { tasks: { callToolStream, cancelTask } }, callTool: vi.fn() },
+      serverConfig: { enableTasks: true, toolCallTimeoutMs: 5000 },
+      taskStore,
+      broker,
+    })
+
+    const controller = new AbortController()
+    const running = registered[0].execute({}, { signal: controller.signal })
+    await vi.waitFor(() => expect(broker.list()).toHaveLength(1))
+
+    // The failed attempt's task row must already be cleared while waiting on the human.
+    expect(taskStore.list()).toEqual([])
+
+    // Aborting during the URL wait must not cancel the already-settled task id.
+    controller.abort()
+    await expect(running).rejects.toBe(authError)
+    expect(cancelTask).not.toHaveBeenCalled()
+  })
 })

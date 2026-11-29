@@ -450,4 +450,150 @@ describe('McpAppsStatusSection refresh behavior (adversarial audit fix 12)', () 
 
     expect(statusCalls(call)).toBeGreaterThan(before)
   })
+
+  it('ignores out-of-order slow poll responses (success and error)', async () => {
+    const listeners = new Map<string, () => void>()
+    let statusAttempt = 0
+    let resolveSlow2!: (value: unknown) => void
+    let resolveSlow4!: (value: unknown) => void
+    let rejectSlow6!: (err: Error) => void
+
+    const call = vi.fn(async (_path: string, endpoint: string) => {
+      if (endpoint === 'mcp-apps/tasks/list') {
+        return { ok: true as const, value: [] }
+      }
+      if (endpoint === 'mcp-apps/servers/status') {
+        statusAttempt++
+        const attempt = statusAttempt
+        if (attempt === 1) return { ok: true as const, value: [makeStatus({ name: 'srv-initial' })] }
+        if (attempt === 2) return new Promise(resolve => { resolveSlow2 = resolve })
+        if (attempt === 3) return { ok: true as const, value: [makeStatus({ name: 'srv-fresh' })] }
+        if (attempt === 4) return new Promise(resolve => { resolveSlow4 = resolve })
+        if (attempt === 5) return { ok: true as const, value: [makeStatus({ name: 'srv-newer' })] }
+        if (attempt === 6) return new Promise((_resolve, reject) => { rejectSlow6 = reject })
+        return { ok: true as const, value: [makeStatus({ name: 'srv-newest' })] }
+      }
+      return { ok: true as const, value: null }
+    })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(React.createElement(McpAppsStatusSection, {
+        connection: { rpc: { call } } as any,
+        on: (event: string, listener: () => void) => {
+          listeners.set(event, listener)
+          return () => { listeners.delete(event) }
+        },
+      }))
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-initial')
+
+    // Start slow poll 2, then faster poll 3 which resolves first.
+    await act(async () => {
+      listeners.get('ui-tools/changed')?.()
+      listeners.get('ui-tools/changed')?.()
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-fresh')
+
+    // Late success from poll 2 must not overwrite poll 3.
+    await act(async () => {
+      resolveSlow2({ ok: true, value: [makeStatus({ name: 'srv-stale' })] })
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-fresh')
+    expect(container!.textContent).not.toContain('srv-stale')
+
+    // Late !res.ok error from poll 4 must not overwrite poll 5.
+    await act(async () => {
+      listeners.get('ui-tools/changed')?.()
+      listeners.get('ui-tools/changed')?.()
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-newer')
+    await act(async () => {
+      resolveSlow4({ ok: false, error: { code: 'err', message: 'stale rpc failure', details: {} } })
+      await Promise.resolve()
+    })
+    expect(container!.querySelector('[role="alert"]')).toBeNull()
+    expect(container!.textContent).toContain('srv-newer')
+
+    // Late rejected promise from poll 6 must not overwrite poll 7.
+    await act(async () => {
+      listeners.get('ui-tools/changed')?.()
+      listeners.get('ui-tools/changed')?.()
+      await Promise.resolve()
+    })
+    expect(container!.textContent).toContain('srv-newest')
+    await act(async () => {
+      rejectSlow6(new Error('stale network failure'))
+      await Promise.resolve()
+    })
+    expect(container!.querySelector('[role="alert"]')).toBeNull()
+    expect(container!.textContent).toContain('srv-newest')
+  })
+
+  it('disables both task rows independently during concurrent cancellations', async () => {
+    let resolveCancel1!: (value: unknown) => void
+    let resolveCancel2!: (value: unknown) => void
+    const call = vi.fn(async (_path: string, endpoint: string, payload: any) => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return { ok: true as const, value: [makeStatus({ name: 'analytics' })] }
+      }
+      if (endpoint === 'mcp-apps/tasks/list') {
+        return {
+          ok: true as const,
+          value: [
+            { taskId: 'task-1', serverName: 'analytics', toolName: 'mcp__analytics__a', rawToolName: 'a', status: 'working', createdAt: 1, updatedAt: 1, cancellable: true },
+            { taskId: 'task-2', serverName: 'analytics', toolName: 'mcp__analytics__b', rawToolName: 'b', status: 'working', createdAt: 2, updatedAt: 2, cancellable: true },
+          ],
+        }
+      }
+      if (endpoint === 'mcp-apps/tasks/cancel') {
+        if (payload.taskId === 'task-1') return new Promise(resolve => { resolveCancel1 = resolve })
+        return new Promise(resolve => { resolveCancel2 = resolve })
+      }
+      return { ok: true as const, value: null }
+    })
+
+    await render(call)
+    const row = container!.querySelector('[data-mcp-apps-status-row="analytics"] button') as HTMLButtonElement
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const btn1 = () => container!.querySelector('[data-mcp-apps-task="task-1"] [role="button"]') as HTMLSpanElement
+    const btn2 = () => container!.querySelector('[data-mcp-apps-task="task-2"] [role="button"]') as HTMLSpanElement
+
+    await act(async () => {
+      btn1().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      btn2().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    expect(btn1().textContent).toBe('Cancelling…')
+    expect(btn1().getAttribute('aria-disabled')).toBe('true')
+    expect(btn2().textContent).toBe('Cancelling…')
+    expect(btn2().getAttribute('aria-disabled')).toBe('true')
+
+    await act(async () => {
+      resolveCancel1({ ok: true, value: { cancelled: true } })
+      await Promise.resolve()
+    })
+
+    expect(btn1().textContent).toBe('Cancel')
+    expect(btn1().getAttribute('aria-disabled')).toBe('false')
+    expect(btn2().textContent).toBe('Cancelling…')
+    expect(btn2().getAttribute('aria-disabled')).toBe('true')
+
+    await act(async () => {
+      resolveCancel2({ ok: true, value: { cancelled: true } })
+      await Promise.resolve()
+    })
+
+    expect(btn2().textContent).toBe('Cancel')
+    expect(btn2().getAttribute('aria-disabled')).toBe('false')
+  })
 })

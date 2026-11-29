@@ -4,6 +4,7 @@ import {
   ElicitationBroker,
   MAX_ELICITATION_MESSAGE_LENGTH,
   callWithUrlElicitations,
+  isSafePropertyName,
   urlElicitationsFromError,
   validateElicitationContent,
   validateElicitationUrl,
@@ -238,6 +239,13 @@ describe('ElicitationBroker url mode', () => {
     const broker = makeBroker()
     const pending = broker.requestUrl('srv', urlRequest('https://example.com/cb', 'elic-42'))
     broker.complete('srv', 'elic-42')
+    await expect(pending).resolves.toEqual({ action: 'accept' })
+  })
+
+  it('matches whitespace-padded elicitationId on notifications/elicitation/complete', async () => {
+    const broker = makeBroker()
+    const pending = broker.requestUrl('srv', urlRequest('https://example.com/cb', 'elic-42'))
+    broker.complete('srv', '  elic-42  ')
     await expect(pending).resolves.toEqual({ action: 'accept' })
   })
 
@@ -524,21 +532,28 @@ describe('elicitation schema hardening (audit fix 3)', () => {
 })
 
 describe('elicitation text sanitization (audit fix 7)', () => {
-  it('strips bidi overrides, isolates and C1 controls from prompts and labels', async () => {
+  it('strips bidi overrides, isolates, C1 controls, and Unicode tag chars from prompts and labels', async () => {
     const broker = makeBroker()
+    const tagged = 'hello\u{E0001}\u{E0068}\u{E007F}world'
     void broker.requestForm('srv', {
-      message: 'hello\u202Eworld\u2066\u0085\u061C\u200E',
+      message: `${tagged}\u202E!\u2066\u0085\u061C\u200E`,
       mode: 'form',
       requestedSchema: {
         type: 'object',
-        properties: { f: { type: 'string', title: 'a\u202Eb', description: 'c\u009F d' } },
+        properties: { f: { type: 'string', title: 'a\u202E\u{E0020}b', description: 'c\u009F d\u{E007E}' } },
       },
     })
     const [snapshot] = broker.list()
-    expect(snapshot.message).toBe('helloworld')
+    expect(snapshot.message).toBe('helloworld!')
     expect(snapshot.requestedSchema!.properties.f.title).toBe('ab')
     expect(snapshot.requestedSchema!.properties.f.description).toBe('c d')
     broker.cancelServer('srv')
+  })
+
+  it('rejects property names containing Unicode tag characters', () => {
+    expect(isSafePropertyName('safe_field')).toBe(true)
+    expect(isSafePropertyName('evil\u{E0020}field')).toBe(false)
+    expect(isSafePropertyName('\u{E0000}')).toBe(false)
   })
 })
 

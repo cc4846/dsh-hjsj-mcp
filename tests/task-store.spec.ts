@@ -119,6 +119,62 @@ describe('TaskStore', () => {
     expect(store.list()[0].status).toBe('cancelled')
   })
 
+  it('keeps cancellable false when update arrives while cancel is in flight', async () => {
+    const store = makeStore()
+    let release!: () => void
+    const cancel = vi.fn(() => new Promise<void>(resolve => { release = resolve }))
+    store.register({ taskId: 't', serverName: 'srv', toolName: 'p', rawToolName: 'r', status: 'working', cancel })
+
+    const pendingCancel = store.cancel('srv', 't')
+    store.update('srv', 't', 'working', 'still running')
+
+    expect(store.list()[0].cancellable).toBe(false)
+    expect(store.list()[0].statusMessage).toBe('still running')
+
+    release()
+    await pendingCancel
+  })
+
+  it('does not resurrect status or cancellable when cancel rejects after finish or terminal update', async () => {
+    const onChanged = vi.fn()
+    const store = makeStore({ onChanged })
+
+    let rejectFinished!: (err: Error) => void
+    store.register({
+      taskId: 't-finished',
+      serverName: 'srv',
+      toolName: 'p',
+      rawToolName: 'r',
+      status: 'working',
+      cancel: () => new Promise<void>((_resolve, reject) => { rejectFinished = reject }),
+    })
+    const finishedCancel = store.cancel('srv', 't-finished')
+    store.finish('srv', 't-finished')
+    onChanged.mockClear()
+
+    rejectFinished(new Error('gone'))
+    await expect(finishedCancel).rejects.toThrow('gone')
+    expect(store.list()).toEqual([])
+    expect(onChanged).not.toHaveBeenCalled()
+
+    let rejectTerminal!: (err: Error) => void
+    store.register({
+      taskId: 't-terminal',
+      serverName: 'srv',
+      toolName: 'p',
+      rawToolName: 'r',
+      status: 'working',
+      cancel: () => new Promise<void>((_resolve, reject) => { rejectTerminal = reject }),
+    })
+    const terminalCancel = store.cancel('srv', 't-terminal')
+    store.update('srv', 't-terminal', 'completed', 'done')
+
+    rejectTerminal(new Error('already completed'))
+    await expect(terminalCancel).rejects.toThrow('already completed')
+    expect(store.list()[0].status).toBe('completed')
+    expect(store.list()[0].cancellable).toBe(false)
+  })
+
   it('strips bidi overrides and C1 controls from status text', () => {
     const store = makeStore()
     store.register({

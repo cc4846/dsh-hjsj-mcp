@@ -206,27 +206,36 @@ export function McpAppsStatusSection({ connection, on }: McpAppsStatusSectionPro
   const [error, setError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const mountedRef = useRef(true)
+  const refreshSeqRef = useRef(0)
+  const lastAppliedSeqRef = useRef(0)
 
   const refresh = useCallback(async () => {
+    const startedAt = refreshSeqRef.current + 1
+    refreshSeqRef.current = startedAt
     try {
       const [res, taskRes] = await Promise.all([
         connection.rpc.call('/api', 'mcp-apps/servers/status', null),
         connection.rpc.call('/api', 'mcp-apps/tasks/list', null).catch(() => null),
       ])
-      if (!mountedRef.current) return
+      if (!mountedRef.current || startedAt <= lastAppliedSeqRef.current) return
       if (taskRes && taskRes.ok && Array.isArray(taskRes.value)) {
+        lastAppliedSeqRef.current = startedAt
         setTasks(taskRes.value.map(parseActiveTask).filter((t): t is ActiveTask => t !== null))
       }
       if (!res.ok) {
+        lastAppliedSeqRef.current = startedAt
         setError(res.error.message)
         return
       }
       if (!Array.isArray(res.value)) return
       const parsed = res.value.map(parseServerStatus).filter((s): s is ServerStatus => s !== null)
+      lastAppliedSeqRef.current = startedAt
       setServers(parsed)
       setError(null)
     } catch (err) {
-      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err))
+      if (!mountedRef.current || startedAt <= lastAppliedSeqRef.current) return
+      lastAppliedSeqRef.current = startedAt
+      setError(err instanceof Error ? err.message : String(err))
     }
   }, [connection])
 
@@ -340,7 +349,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
   const [connecting, setConnecting] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [retrying, setRetrying] = useState(false)
-  const [cancellingTask, setCancellingTask] = useState<string | null>(null)
+  const [cancellingTasks, setCancellingTasks] = useState<Set<string>>(() => new Set())
 
   const handleConnectAccount = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -405,7 +414,11 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
   const handleCancelTask = async (e: React.MouseEvent, task: ActiveTask) => {
     e.stopPropagation()
     setAuthError(null)
-    setCancellingTask(task.taskId)
+    setCancellingTasks(prev => {
+      const next = new Set(prev)
+      next.add(task.taskId)
+      return next
+    })
     try {
       const res = await connection.rpc.call('/api', 'mcp-apps/tasks/cancel', { server: task.serverName, taskId: task.taskId })
       if (!res.ok) {
@@ -414,7 +427,11 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : String(err))
     } finally {
-      setCancellingTask(null)
+      setCancellingTasks(prev => {
+        const next = new Set(prev)
+        next.delete(task.taskId)
+        return next
+      })
       onRefresh()
     }
   }
@@ -556,7 +573,10 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
           {tasks.length > 0 ? (
             <div style={{ marginBottom: 8 }} data-mcp-apps-status-tasks={server.name}>
               <div style={GROUP_HEADER_STYLE}>Active tasks ({tasks.length})</div>
-              {tasks.map(task => (
+              {tasks.map(task => {
+                const isCancelling = cancellingTasks.has(task.taskId)
+                const canCancel = task.cancellable && !isCancelling
+                return (
                 <div key={task.taskId} style={TASK_ROW_STYLE} data-mcp-apps-task={task.taskId}>
                   <span style={TASK_STATUS_STYLE(task.status)}>{task.status}</span>
                   <span style={{ ...MUTED_TEXT_STYLE, flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={task.statusMessage ?? task.rawToolName}>
@@ -564,11 +584,11 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
                   </span>
                   <span
                     role="button"
-                    tabIndex={task.cancellable && cancellingTask !== task.taskId ? 0 : -1}
-                    aria-disabled={!task.cancellable || cancellingTask === task.taskId}
-                    onClick={e => { if (task.cancellable && cancellingTask !== task.taskId) void handleCancelTask(e, task) }}
+                    tabIndex={canCancel ? 0 : -1}
+                    aria-disabled={!canCancel}
+                    onClick={e => { if (canCancel) void handleCancelTask(e, task) }}
                     onKeyDown={e => {
-                      if ((e.key === 'Enter' || e.key === ' ') && task.cancellable && cancellingTask !== task.taskId) {
+                      if ((e.key === 'Enter' || e.key === ' ') && canCancel) {
                         e.preventDefault()
                         e.stopPropagation()
                         void handleCancelTask(e as unknown as React.MouseEvent, task)
@@ -577,15 +597,16 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
                     style={{
                       ...RETRY_BUTTON_STYLE,
                       flex: '0 0 auto',
-                      opacity: task.cancellable ? (cancellingTask === task.taskId ? 0.6 : 1) : 0.4,
-                      cursor: task.cancellable ? 'pointer' : 'default',
+                      opacity: task.cancellable ? (isCancelling ? 0.6 : 1) : 0.4,
+                      cursor: canCancel ? 'pointer' : 'default',
                     }}
                     title={task.cancellable ? `Cancel ${task.rawToolName}` : 'This task has already finished'}
                   >
-                    {cancellingTask === task.taskId ? 'Cancelling…' : 'Cancel'}
+                    {isCancelling ? 'Cancelling…' : 'Cancel'}
                   </span>
                 </div>
-              ))}
+                )
+              })}
             </div>
           ) : null}
           <input

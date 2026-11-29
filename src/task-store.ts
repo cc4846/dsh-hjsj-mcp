@@ -124,7 +124,7 @@ export class TaskStore {
     task.status = status
     task.statusMessage = sanitizeTaskStatusMessage(statusMessage)
     task.updatedAt = this.now()
-    task.cancellable = !isTerminalTaskStatus(status)
+    task.cancellable = !isTerminalTaskStatus(status) && !task.cancelPending
     this.emitChanged()
   }
 
@@ -158,8 +158,9 @@ export class TaskStore {
    * The row stops offering Cancel immediately so a second click cannot fire a
    * duplicate `tasks/cancel`, but its status is only flipped to `cancelled`
    * once the server accepted the cancellation — if the request throws (server
-   * gone, task already terminal remotely) the previous status is restored and
-   * the error is rethrown for the caller to surface.
+   * gone, task already terminal remotely) and the task is still tracked,
+   * `cancellable` is recomputed from its current status (never overwriting a
+   * terminal transition) and the error is rethrown for the caller to surface.
    */
   async cancel(serverName: string, taskId: string): Promise<void> {
     const task = this.tasks.get(taskKey(serverName, taskId))
@@ -179,9 +180,11 @@ export class TaskStore {
       await task.cancel()
     } catch (err) {
       task.cancelPending = false
-      task.cancellable = true
-      task.status = previousStatus
-      this.emitChanged()
+      const current = this.tasks.get(taskKey(serverName, taskId))
+      if (current === task) {
+        task.cancellable = !isTerminalTaskStatus(task.status)
+        this.emitChanged()
+      }
       throw err
     }
 

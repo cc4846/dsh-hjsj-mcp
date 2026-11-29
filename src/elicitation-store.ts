@@ -700,9 +700,11 @@ export class ElicitationBroker {
 
   /** Resolves every pending URL elicitation matching a `notifications/elicitation/complete` for this server. */
   complete(serverName: string, elicitationId: string): void {
-    if (typeof elicitationId !== 'string' || elicitationId.trim() === '') return
+    if (typeof elicitationId !== 'string') return
+    const trimmed = elicitationId.trim()
+    if (trimmed === '') return
     for (const pending of [...this.pending.values()]) {
-      if (pending.serverName === serverName && pending.mode === 'url' && pending.elicitationId === elicitationId) {
+      if (pending.serverName === serverName && pending.mode === 'url' && pending.elicitationId === trimmed) {
         this.settle(pending.requestId, { action: 'accept' })
       }
     }

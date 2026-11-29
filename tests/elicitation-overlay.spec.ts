@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ElicitationOverlay, buildFormContent, initialFormValues, type PendingElicitation } from '../src/client/ElicitationOverlay'
+import { ElicitationOverlay, buildFormContent, initialFormValues, type ElicitationFormSchema, type PendingElicitation } from '../src/client/ElicitationOverlay'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -499,8 +499,10 @@ describe('ElicitationOverlay robustness (adversarial audit)', () => {
     const call = vi.fn(async (_base: string, method: string) => {
       if (method === 'mcp-apps/elicitation/list') {
         listCalls++
-        // 1st: initial load. 2nd: a poll that will resolve after respond().
-        return listCalls === 1 ? { ok: true as const, value: [makeFormElicitation()] } : stale
+        // 1st: initial load. 2nd: a poll that will resolve after respond(). 3rd: post-respond refresh.
+        if (listCalls === 1) return { ok: true as const, value: [makeFormElicitation()] }
+        if (listCalls === 2) return stale
+        return { ok: true as const, value: [] }
       }
       if (method === 'mcp-apps/elicitation/respond') return { ok: true as const, value: { resolved: true } }
       return { ok: true as const, value: null }
@@ -527,7 +529,10 @@ describe('ElicitationOverlay robustness (adversarial audit)', () => {
 
     await act(async () => {
       buttonByText('Cancel').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+      await Promise.resolve()
     })
+    expect(listCalls).toBe(3)
     expect(container!.querySelector('[data-mcp-apps-elicitation]')).toBeNull()
 
     await act(async () => {
@@ -538,6 +543,107 @@ describe('ElicitationOverlay robustness (adversarial audit)', () => {
 
     expect(container!.querySelector('[data-mcp-apps-elicitation]')).toBeNull()
     expect(respondCalls(call).length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('applies the post-respond refresh when another request remains queued', async () => {
+    const req1 = makeFormElicitation({ requestId: 'req-1' })
+    const req2 = makeUrlElicitation({ requestId: 'req-2', createdAt: 2 })
+    const req3 = makeUrlElicitation({ requestId: 'req-3', createdAt: 3 })
+    let listCalls = 0
+
+    await renderWithEvents(() => {
+      listCalls++
+      return listCalls === 1 ? [req1, req2] : [req2, req3]
+    })
+
+    expect(container!.querySelector('[data-mcp-apps-elicitation="req-1"]')).not.toBeNull()
+
+    await act(async () => {
+      buttonByText('Cancel').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(listCalls).toBe(2)
+    expect(container!.querySelector('[data-mcp-apps-elicitation="req-2"]')).not.toBeNull()
+    expect(container!.textContent).toContain('1 of 2')
+  })
+
+  it('ignores out-of-order slow polls without starving newer slow polls', async () => {
+    let resolvePoll2!: (value: unknown) => void
+    let resolvePoll4!: (value: unknown) => void
+    const poll2 = new Promise(resolve => { resolvePoll2 = resolve })
+    const poll4 = new Promise(resolve => { resolvePoll4 = resolve })
+    let listCalls = 0
+    const listeners = new Map<string, () => void>()
+
+    const call = vi.fn(async (_base: string, method: string) => {
+      if (method !== 'mcp-apps/elicitation/list') return { ok: true as const, value: null }
+      listCalls++
+      if (listCalls === 1) return { ok: true as const, value: [] }
+      if (listCalls === 2) return poll2
+      if (listCalls === 3) return { ok: true as const, value: [makeFormElicitation({ requestId: 'req-a' })] }
+      return poll4
+    })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    await act(async () => {
+      root!.render(React.createElement(ElicitationOverlay, {
+        connection: { rpc: { call } } as any,
+        pollIntervalMs: 60_000,
+        on: (event: string, listener: () => void) => {
+          listeners.set(event, listener)
+          return () => { listeners.delete(event) }
+        },
+      }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    // Start slow poll 2, then faster poll 3 which resolves first.
+    await act(async () => {
+      listeners.get('elicitation/changed')?.()
+      listeners.get('elicitation/changed')?.()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container!.querySelector('[data-mcp-apps-elicitation="req-a"]')).not.toBeNull()
+
+    // Stale slow poll 2 resolves afterwards: must be discarded.
+    await act(async () => {
+      resolvePoll2({ ok: true, value: [makeFormElicitation({ requestId: 'req-stale' })] })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container!.querySelector('[data-mcp-apps-elicitation="req-a"]')).not.toBeNull()
+    expect(container!.querySelector('[data-mcp-apps-elicitation="req-stale"]')).toBeNull()
+
+    // Newer slow poll 4 must still apply when it finishes.
+    await act(async () => {
+      listeners.get('elicitation/changed')?.()
+      resolvePoll4({ ok: true, value: [makeFormElicitation({ requestId: 'req-b' })] })
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(container!.querySelector('[data-mcp-apps-elicitation="req-b"]')).not.toBeNull()
+  })
+
+  it('does not leak Object.prototype.toString into a field named toString', async () => {
+    const schema: ElicitationFormSchema = {
+      type: 'object',
+      properties: { toString: { type: 'string' as const, title: 'To String' } },
+    }
+    expect(buildFormContent(schema, Object.create(null))).toEqual({ ok: true, content: {} })
+
+    await renderWithEvents(() => [makeFormElicitation({
+      requestId: 'req-tostring',
+      requestedSchema: schema,
+    })])
+
+    const input = container!.querySelector('input[type="text"]') as HTMLInputElement
+    expect(input.value).toBe('')
   })
 
   it('renders a hostile schema defensively (prototype keys, malformed options)', async () => {

@@ -3,7 +3,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js'
 import { getToolUiResourceUri, isToolVisibilityModelOnly, isToolVisibilityAppOnly } from '@modelcontextprotocol/ext-apps/app-bridge'
 import type { AppSessionStore, AgentSessionId, ToolCallIdentifier } from './session-store'
-import type { ServerConfig } from './config'
+import { resolveToolCallTimeoutMs, type ServerConfig } from './config'
 import { callWithUrlElicitations, resolveHumanInteractionTimeout, type ElicitationBroker } from './elicitation-store'
 import type { TaskStore } from './task-store'
 
@@ -239,6 +239,7 @@ export class ServerToolManager {
               // consent, or a task sitting in `input_required`) gets at least
               // the broker's own timeout, not the much shorter default.
               const timeout = resolveHumanInteractionTimeout(serverConfig, this.defaultTimeoutMs)
+              const cancelTimeoutMs = resolveToolCallTimeoutMs(serverConfig, this.defaultTimeoutMs)
               const result = await this.callToolForServer({
                 serverName,
                 client,
@@ -248,6 +249,7 @@ export class ServerToolManager {
                 args: argumentsValue as Record<string, unknown>,
                 signal: exec?.signal,
                 timeout,
+                cancelTimeoutMs,
               })
               if (result.isError) {
                 throw new Error(extractText(result.content, tool.name) || `Tool "${tool.name}" failed`)
@@ -365,6 +367,7 @@ export class ServerToolManager {
     args: Record<string, unknown>
     enableTasks: boolean
     timeout: number
+    cancelTimeoutMs?: number
     signal?: AbortSignal
   }): Promise<CallToolResult> {
     const tool = this.rawTools.get(options.serverName)?.get(options.rawToolName)
@@ -379,6 +382,7 @@ export class ServerToolManager {
       args: options.args,
       signal: options.signal,
       timeout: options.timeout,
+      cancelTimeoutMs: options.cancelTimeoutMs ?? Math.min(options.timeout, 30_000),
     })
   }
 
@@ -406,8 +410,9 @@ export class ServerToolManager {
     args: Record<string, unknown>
     signal?: AbortSignal
     timeout: number
+    cancelTimeoutMs: number
   }): Promise<CallToolResult> {
-    const { serverName, client, tool, publicName, enableTasks, args, signal, timeout } = options
+    const { serverName, client, tool, publicName, enableTasks, args, signal, timeout, cancelTimeoutMs } = options
     const taskSupport = tool.execution?.taskSupport
 
     if (taskSupport === 'required' && !enableTasks) {
@@ -431,12 +436,12 @@ export class ServerToolManager {
     // Every task id the server reports for this call. `taskStatus` messages
     // are not trusted to repeat the id `taskCreated` reported, so all of them
     // are tracked and all of them are cleaned up.
-    const taskIds = new Set<string>()
+    const activeTaskIds = new Set<string>()
     let result: CallToolResult | undefined
 
     const cancelTrackedTasks = () => {
-      for (const taskId of taskIds) {
-        client.experimental.tasks.cancelTask(taskId, { timeout }).catch(() => void 0)
+      for (const taskId of activeTaskIds) {
+        client.experimental.tasks.cancelTask(taskId, { timeout: cancelTimeoutMs }).catch(() => void 0)
       }
     }
 
@@ -445,49 +450,59 @@ export class ServerToolManager {
 
     try {
       const runTaskCall = async (): Promise<CallToolResult> => {
-        const stream = client.experimental.tasks.callToolStream(
-          { name: tool.name, arguments: args },
-          undefined,
-          { signal, timeout }
-        )
+        const attemptTaskIds = new Set<string>()
+        try {
+          const stream = client.experimental.tasks.callToolStream(
+            { name: tool.name, arguments: args },
+            undefined,
+            { signal, timeout }
+          )
 
-        let streamed: CallToolResult | undefined
-        for await (const message of stream) {
-          switch (message.type) {
-            case 'taskCreated': {
-              const createdTaskId = message.task.taskId
-              taskIds.add(createdTaskId)
-              this.taskStore?.register({
-                taskId: createdTaskId,
-                serverName,
-                toolName: publicName,
-                rawToolName: tool.name,
-                status: message.task.status,
-                statusMessage: message.task.statusMessage,
-                createdAt: message.task.createdAt,
-                cancel: async () => {
-                  await client.experimental.tasks.cancelTask(createdTaskId, { timeout })
-                },
-              })
-              break
+          let streamed: CallToolResult | undefined
+          for await (const message of stream) {
+            switch (message.type) {
+              case 'taskCreated': {
+                const createdTaskId = message.task.taskId
+                activeTaskIds.add(createdTaskId)
+                attemptTaskIds.add(createdTaskId)
+                this.taskStore?.register({
+                  taskId: createdTaskId,
+                  serverName,
+                  toolName: publicName,
+                  rawToolName: tool.name,
+                  status: message.task.status,
+                  statusMessage: message.task.statusMessage,
+                  createdAt: message.task.createdAt,
+                  cancel: async () => {
+                    await client.experimental.tasks.cancelTask(createdTaskId, { timeout: cancelTimeoutMs })
+                  },
+                })
+                break
+              }
+              case 'taskStatus': {
+                const statusTaskId = message.task.taskId
+                activeTaskIds.add(statusTaskId)
+                attemptTaskIds.add(statusTaskId)
+                this.taskStore?.update(serverName, statusTaskId, message.task.status, message.task.statusMessage)
+                break
+              }
+              case 'result':
+                streamed = message.result as CallToolResult
+                break
+              case 'error':
+                throw message.error
             }
-            case 'taskStatus': {
-              const statusTaskId = message.task.taskId
-              taskIds.add(statusTaskId)
-              this.taskStore?.update(serverName, statusTaskId, message.task.status, message.task.statusMessage)
-              break
-            }
-            case 'result':
-              streamed = message.result as CallToolResult
-              break
-            case 'error':
-              throw message.error
+          }
+          if (!streamed) {
+            throw new Error(`Tool "${tool.name}" produced no result`)
+          }
+          return streamed
+        } finally {
+          for (const taskId of attemptTaskIds) {
+            activeTaskIds.delete(taskId)
+            this.taskStore?.finish(serverName, taskId)
           }
         }
-        if (!streamed) {
-          throw new Error(`Tool "${tool.name}" produced no result`)
-        }
-        return streamed
       }
 
       // Task calls can also answer with `UrlElicitationRequired`; surfacing
@@ -495,7 +510,7 @@ export class ServerToolManager {
       result = await callWithUrlElicitations(this.elicitation, serverName, runTaskCall, signal)
     } finally {
       signal?.removeEventListener('abort', onAbort)
-      for (const taskId of taskIds) {
+      for (const taskId of activeTaskIds) {
         this.taskStore?.finish(serverName, taskId)
       }
     }

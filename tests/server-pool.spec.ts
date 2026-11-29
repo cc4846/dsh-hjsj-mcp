@@ -64,6 +64,7 @@ describe('ServerPool Lifecycle', () => {
       args: { a: 1 },
       enableTasks: false,
       timeout: 5000,
+      cancelTimeoutMs: 5000,
       signal: controller.signal,
     })
   })
