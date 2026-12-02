@@ -1,52 +1,34 @@
 import { DurableObject } from 'cloudflare:workers'
 
-/** Access-token TTL, matching the local demo server. */
-const TOKEN_TTL_SECONDS = 300
-
 /**
- * Every issued access token, in one Durable Object.
+ * One token's revocation record (`idFromName('revoked:<jti>')`).
  *
- * Workers isolates are evicted and duplicated, so a token minted in one isolate
- * is invisible to the next request unless it lives in a single object's storage.
- * One instance (`idFromName('demo-auth')`) is the entire token store.
+ * Tokens are stateless (see token.js), so the only token state is "this one was
+ * revoked". Each record lives in its own object, so there is no shared store or
+ * cap for one visitor to fill, and every record deletes itself once the token
+ * would have expired anyway.
  */
 export class AuthDO extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url)
     switch (url.pathname) {
-      case '/__issue':
-        return Response.json(await this.issue())
-      case '/__validate':
-        return Response.json(await this.validate(((await request.json()) ?? {}).token))
-      case '/__revoke':
-        return Response.json(await this.revokeAll())
+      case '/__check':
+        return Response.json({ revoked: (await this.ctx.storage.get('revokedUntil')) !== undefined })
+      case '/__revoke': {
+        const { exp } = (await request.json().catch(() => null)) ?? {}
+        if (typeof exp !== 'number') return Response.json({ revoked: 0 }, { status: 400 })
+        const already = (await this.ctx.storage.get('revokedUntil')) !== undefined
+        await this.ctx.storage.put('revokedUntil', exp)
+        await this.ctx.storage.setAlarm(exp)
+        return Response.json({ revoked: already ? 0 : 1 })
+      }
       default:
         return new Response('not found', { status: 404 })
     }
   }
 
-  async issue() {
-    const bytes = crypto.getRandomValues(new Uint8Array(32))
-    const token = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
-    const expiresAt = Date.now() + TOKEN_TTL_SECONDS * 1000
-    await this.ctx.storage.put(`tok:${token}`, expiresAt)
-    return { access_token: token, token_type: 'Bearer', expires_in: TOKEN_TTL_SECONDS }
-  }
-
-  async validate(token) {
-    if (typeof token !== 'string' || token.length === 0) return { ok: false }
-    const expiresAt = await this.ctx.storage.get(`tok:${token}`)
-    if (typeof expiresAt !== 'number') return { ok: false }
-    if (Date.now() >= expiresAt) {
-      await this.ctx.storage.delete(`tok:${token}`)
-      return { ok: false }
-    }
-    return { ok: true }
-  }
-
-  async revokeAll() {
-    const issued = await this.ctx.storage.list({ prefix: 'tok:' })
-    if (issued.size > 0) await this.ctx.storage.delete([...issued.keys()])
-    return { revoked: issued.size }
+  /** The token has expired, so its revocation no longer matters. */
+  async alarm() {
+    await this.ctx.storage.deleteAll()
   }
 }

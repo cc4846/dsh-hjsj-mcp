@@ -1,5 +1,7 @@
 # dsh-mcp-apps
 
+English | [简体中文](README.zh-CN.md)
+
 [![npm](https://img.shields.io/npm/v/dsh-mcp-apps.svg?style=flat-square)](https://www.npmjs.com/package/dsh-mcp-apps)
 [![Downloads](https://img.shields.io/npm/dw/dsh-mcp-apps.svg?style=flat-square)](https://www.npmjs.com/package/dsh-mcp-apps)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
@@ -8,12 +10,12 @@
 [![CI](https://github.com/katticot/dsh-mcp-apps/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/katticot/dsh-mcp-apps/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
 
-**Renders [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) as sandboxed interactive iframes in [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) web chat, with a built-in MCP Servers UI, Elicitation, Tasks, and OAuth.**
+**DeepSeek Harness MCP Apps plugin — renders [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (SEP-1865) as sandboxed interactive iframes in [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) web chat, with a built-in MCP Servers UI, Elicitation, Tasks, and OAuth.**
 
 ![Rendered MCP App in DSH web chat](docs/screenshots/hero-mcp-app.png)
 *Fixture MCP App rendered inline in DSH chat (**Refresh** requires `allowAppToolCalls` enabled).*
 
-[Quickstart](#quickstart) · [Configuration & Recipes](docs/configuration.md) · [Security Model](docs/security.md) · [Compatibility](docs/dsh-compatibility.md) · [Troubleshooting](#troubleshooting)
+[Quickstart](#quickstart) · [Try Demo](#try-the-demo-server) · [Comparison](#comparison) · [Configuration & Recipes](docs/configuration.md) · [Security Model](docs/security.md) · [Compatibility](docs/dsh-compatibility.md) · [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -26,6 +28,21 @@
 - **Opt-in MCP Tasks**: Supports [MCP Tasks (`2025-11-25`)](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks) (`enableTasks: true`) with live status and a per-task **Cancel** action.
 - **Native OAuth**: Browser PKCE + DCR ([MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)) and machine-to-machine [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) (`io.modelcontextprotocol/oauth-client-credentials`, `client_secret_basic`).
 - **Headless-safe**: Registers host-side MCP tools on `tui`/`headless` profiles too (no hard `webServer` requirement).
+
+## Comparison
+
+| Capability | `dsh-mcp-apps` (this plugin) | `@deepseek-ai/dsh-mcp-client` |
+| :--- | :---: | :---: |
+| Interactive MCP Apps (`ui://` SEP-1865) | Yes | No |
+| Built-in MCP Servers UI (hot-reload) | Yes | No |
+| Native OAuth (PKCE + DCR + M2M) | Yes | No |
+| MCP Elicitation (`form` + `url` + `-32042`) | Yes | No |
+| MCP Tasks (`enableTasks` + cancel) | Yes | No |
+| Per-server app action gating | Yes | N/A |
+| Headless / `tui` profile safe | Yes | Yes |
+| Targets DSH `^0.2.1-rc.5` | Yes | Yes |
+
+Compared against `@deepseek-ai/dsh-mcp-client` `0.2.1-rc.5`, the version matching this plugin's DSH peer range; `0.2.2-rc.5` (npm `next`) has the same gaps. Checked 2026-12-02.
 
 ## Requirements
 
@@ -105,9 +122,9 @@ A hosted demo exercises all three 0.3.0 features without you writing a server: O
 | `reset_oob_auth` | Makes `demo_oob_auth` fail with `-32042` again |
 | `demo_long_task` | Task-augmented call with live `statusMessage` and a working **Cancel** |
 | `demo_optional_task` | `taskSupport: optional` routing — a task when the host augments the call |
-| `expire_token` | Revokes every token; the next call gets `401` and DSH re-fetches one |
+| `expire_token` | Revokes the token (every token on the local server; only the caller's on the hosted one); the next call gets `401` and DSH re-fetches one |
 
-It is a **public demo**: the authorization server is a mock (fixed client id/secret, opaque 300 s tokens, unauthenticated `/connect`), so do not put anything private behind it. Run your own instead: `node scripts/demo-all-in-one-server.mjs` serves the same server on `127.0.0.1:4321`, or deploy [deploy/cloudflare-demo](deploy/cloudflare-demo) to your own Cloudflare account (`npx wrangler dev` locally, `npx wrangler deploy` to host).
+It is a **public demo**: the authorization server is a mock (fixed client id/secret, 300 s tokens, unauthenticated `/connect`), so do not put anything private behind it. The hosted server has no `POST /admin/revoke-tokens` (the local one does); use `expire_token` to see a revoked token. Run your own instead: `node scripts/demo-all-in-one-server.mjs` serves the same server on `127.0.0.1:4321`, or deploy [deploy/cloudflare-demo](deploy/cloudflare-demo) to your own Cloudflare account (`npx wrangler dev` locally, `npx wrangler deploy` to host).
 
 ---
 
