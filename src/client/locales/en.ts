@@ -154,10 +154,10 @@ export const en = {
   'addConnector.appCalls': 'App tool calls',
   'addConnector.appCalls.deny': 'Deny (blocked)',
   'addConnector.appCalls.approve': 'Approve (prompt per call)',
-  'addConnector.appCalls.allow': 'Allow (no prompt)',
+  'addConnector.appCalls.uiManagedHint':
+    'Connectors added here always ask before an app calls a tool. To allow calls without asking, define the server in cordis.patch.yml.',
   'addConnector.appMessages': 'App messages to the agent',
   'addConnector.appMessages.approve': 'Approve (ask first)',
-  'addConnector.appMessages.allow': 'Allow (no prompt)',
   'addConnector.appMessages.deny': 'Deny (block)',
   'addConnector.elicitation': 'Server questions (elicitation)',
   'addConnector.elicitation.form': 'Form (shown in DSH)',

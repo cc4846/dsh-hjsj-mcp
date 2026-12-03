@@ -150,10 +150,10 @@ export const zhTW: Record<MessageKey, string> = {
   'addConnector.appCalls': 'App 工具呼叫',
   'addConnector.appCalls.deny': '拒絕（封鎖）',
   'addConnector.appCalls.approve': '核准（每次呼叫都詢問）',
-  'addConnector.appCalls.allow': '允許（不再詢問）',
+  'addConnector.appCalls.uiManagedHint':
+    '這裡新增的連接器，App 呼叫工具前一定會詢問。若要不再詢問直接允許，請在 cordis.patch.yml 中定義該伺服器。',
   'addConnector.appMessages': 'App 傳送給代理的訊息',
   'addConnector.appMessages.approve': '核准（先詢問）',
-  'addConnector.appMessages.allow': '允許（不再詢問）',
   'addConnector.appMessages.deny': '拒絕（封鎖）',
   'addConnector.elicitation': '伺服器提問（elicitation）',
   'addConnector.elicitation.form': '表單（在 DSH 內顯示）',
