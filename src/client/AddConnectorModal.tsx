@@ -183,6 +183,8 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  /** Press position of the current pointer gesture, used to detect a dismissive drag. */
+  const dragRef = useRef<{ x: number; y: number } | null>(null)
   const previousFocusRef = useRef<HTMLElement | null>(
     typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
       ? document.activeElement
@@ -232,6 +234,33 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, onClose])
+
+  // Dismiss on a drag: pressing anywhere and releasing after a real movement (or
+  // outside the dialog) closes the modal, alongside the plain backdrop click below.
+  useEffect(() => {
+    const onMouseDown = (e: MouseEvent) => {
+      dragRef.current = { x: e.clientX, y: e.clientY }
+    }
+    const onMouseUp = (e: MouseEvent) => {
+      const start = dragRef.current
+      dragRef.current = null
+      const dialog = dialogRef.current
+      if (!start || !dialog || busy || !dialog.isConnected) return
+      const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y)
+      const rect = dialog.getBoundingClientRect()
+      const hasLayout = rect.width > 0 || rect.height > 0
+      const releasedOutside =
+        hasLayout &&
+        (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom)
+      if (moved > 80 || releasedOutside) onClose()
+    }
+    window.addEventListener('mousedown', onMouseDown, true)
+    window.addEventListener('mouseup', onMouseUp, true)
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown, true)
+      window.removeEventListener('mouseup', onMouseUp, true)
+    }
   }, [busy, onClose])
 
   const submitUpsert = async (override?: {
@@ -496,10 +525,6 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                 style={INPUT_STYLE}
               />
               <div style={HINT_STYLE}>Use https:// (or http://localhost for local servers).</div>
-            </div>
-
-            <div style={WARNING_BOX_STYLE} role="note">
-              Only connect to MCP servers you trust. Remote servers can inspect data you share with them and expose tools to the assistant.
             </div>
 
             {error ? (

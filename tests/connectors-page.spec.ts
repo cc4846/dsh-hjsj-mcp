@@ -424,7 +424,9 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     })
 
     const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    expect(modal.textContent).toContain('Only connect to MCP servers you trust')
+    // The trust banner was removed; step 1 opens straight on the form.
+    expect(modal.textContent).not.toContain('Only connect to MCP servers you trust')
+    expect(modal.querySelector('#dsh-mcp-connector-name')).not.toBeNull()
 
     const continueBtn = Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Continue')!
     expect(continueBtn.disabled).toBe(true)
@@ -1031,6 +1033,35 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     })
     expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
     expect(document.activeElement).toBe(addBtn)
+  })
+
+  it('closes AddConnectorModal when the pointer drags away from the dialog', async () => {
+    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
+      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
+      return { ok: true as const, value: [] }
+    })
+    await renderPage(call)
+
+    const addBtn = container!.querySelector('[data-mcp-apps-add-connector]') as HTMLButtonElement
+    await act(async () => {
+      addBtn.click()
+    })
+    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
+    const dialog = modal.querySelector('[role="dialog"]') as HTMLElement
+
+    // A small press-release on the dialog keeps it open.
+    await act(async () => {
+      dialog.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200, clientY: 200 }))
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 210, clientY: 205 }))
+    })
+    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).not.toBeNull()
+
+    // Dragging away from the dialog dismisses it.
+    await act(async () => {
+      dialog.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200, clientY: 200 }))
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 620, clientY: 520 }))
+    })
+    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
   })
 
   it('displays probe error state and servers/upsert error state in AddConnectorModal', async () => {
