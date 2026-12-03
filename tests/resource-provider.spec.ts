@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createResourceProvider, mcpResourceHost } from '../src/mcp-resource-host'
+import { createResourceProvider, registerResourceProvider } from '../src/mcp-resource-host'
 
 function fakeClient() {
   return {
@@ -62,16 +62,49 @@ describe('createResourceProvider', () => {
   })
 })
 
-describe('mcpResourceHost', () => {
-  it('is undefined when the host does not expose the service', () => {
-    expect(mcpResourceHost({})).toBeUndefined()
-    expect(mcpResourceHost(undefined)).toBeUndefined()
-    expect(mcpResourceHost({ mcpResources: {} })).toBeUndefined()
+describe('registerResourceProvider', () => {
+  it('registers through the injected host service', () => {
+    const register = vi.fn(() => () => undefined)
+    const provider = createResourceProvider('hrms', () => undefined)
+    const ctx = {
+      inject: (deps: string[], callback: (inner: { mcpResources?: unknown }) => unknown) => {
+        expect(deps).toEqual(['mcpResources'])
+        callback({ mcpResources: { register } })
+        return { dispose: async () => undefined }
+      },
+    }
+
+    registerResourceProvider(ctx, 'hrms', provider)
+
+    expect(register).toHaveBeenCalledWith('hrms', provider)
   })
 
-  it('returns the host service when register is available', () => {
+  it('never registers when the host lacks the service', () => {
+    const ctx = {
+      inject: (_deps: string[], callback: (inner: Record<string, unknown>) => unknown) => {
+        callback({})
+        return { dispose: async () => undefined }
+      },
+    }
+
+    expect(() => registerResourceProvider(ctx, 'hrms', createResourceProvider('hrms', () => undefined)))
+      .not.toThrow()
+  })
+
+  it('disposes the registration fiber once', async () => {
+    const dispose = vi.fn(async () => undefined)
     const register = vi.fn(() => () => undefined)
-    const host = mcpResourceHost({ mcpResources: { register } })
-    expect(host?.register).toBe(register)
+    const ctx = {
+      inject: (_deps: string[], callback: (inner: { mcpResources?: unknown }) => unknown) => {
+        callback({ mcpResources: { register } })
+        return { dispose }
+      },
+    }
+
+    const release = registerResourceProvider(ctx, 'hrms', createResourceProvider('hrms', () => undefined))
+    release()
+    release()
+
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 })

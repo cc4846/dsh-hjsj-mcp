@@ -29,7 +29,7 @@ import {
   type ServerConfig,
 } from '../config'
 import type { ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
-import { createResourceProvider, mcpResourceHost } from '../mcp-resource-host'
+import { createResourceProvider, registerResourceProvider } from '../mcp-resource-host'
 import type { AppSessionStore } from '../session-store'
 import type { TaskStore } from '../task-store'
 import {
@@ -636,14 +636,8 @@ export class ServerPool {
   /** Replaces any previous registration so a reconnect never leaks a provider. */
   private installResourceProvider(serverName: string): void {
     this.disposeResourceProvider(serverName)
-    const host = mcpResourceHost(this.ctx)
-    if (!host) return
     const provider = createResourceProvider(serverName, () => this.servers.get(serverName)?.client)
-    try {
-      this.resourceProviders.set(serverName, host.register(serverName, provider))
-    } catch (error) {
-      console.warn(`mcp-apps: cannot register resources for "${serverName}":`, error)
-    }
+    this.resourceProviders.set(serverName, registerResourceProvider(this.ctx, serverName, provider))
   }
 
   private disposeResourceProvider(serverName: string): void {

@@ -1,6 +1,6 @@
 {
   "name": "dsh-hjsj-mcp",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "description": "HJSJ 内部维护的 MCP Apps Host & UI Plugin for DeepSeek Harness（基于 katticot/dsh-mcp-apps）",
   "keywords": [
     "deepseek",

@@ -36,10 +36,52 @@ export interface McpResourceHost {
   register(server: string, provider: McpResourceProvider): () => void
 }
 
-/** Read the host service without depending on its package at build time. */
-export function mcpResourceHost(ctx: unknown): McpResourceHost | undefined {
-  const host = (ctx as { mcpResources?: Partial<McpResourceHost> } | null)?.mcpResources
-  return typeof host?.register === 'function' ? (host as McpResourceHost) : undefined
+/**
+ * Cordis resolves services through `inject`: reading `ctx.mcpResources`
+ * directly throws `cannot get property "mcpResources" without inject`, so every
+ * registration goes through this callback and owns a fiber of its own.
+ */
+interface InjectingContext {
+  inject(
+    deps: string[],
+    callback: (inner: { mcpResources?: Partial<McpResourceHost> }) => unknown
+  ): { dispose?: () => Promise<void> } | undefined
+}
+
+/**
+ * Register one server's provider with the host's resource service.
+ *
+ * The injection callback only runs once the service exists, so a host without
+ * `@deepseek-ai/dsh-mcp-resources` simply never registers instead of failing to
+ * connect. The returned disposer unloads that fiber, which unregisters the
+ * provider and lets the host drop its resource tools again.
+ *
+ * @param ctx - connection plugin's context, owning the registration fiber.
+ * @param server - configured server name, unique in this scope.
+ * @param provider - connection-owned resource operations.
+ * @returns disposer for this registration; safe to call more than once.
+ */
+export function registerResourceProvider(
+  ctx: unknown,
+  server: string,
+  provider: McpResourceProvider
+): () => void {
+  try {
+    const fiber = (ctx as InjectingContext).inject(['mcpResources'], (inner) => {
+      const host = inner.mcpResources
+      if (typeof host?.register !== 'function') return
+      return host.register(server, provider)
+    })
+    let disposed = false
+    return () => {
+      if (disposed) return
+      disposed = true
+      void fiber?.dispose?.()
+    }
+  } catch (error) {
+    console.warn(`mcp-apps: cannot register resources for "${server}":`, error)
+    return () => undefined
+  }
 }
 
 /**
