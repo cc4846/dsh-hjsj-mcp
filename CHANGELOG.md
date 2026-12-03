@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **An App's pagination and action buttons work again.** `execute` rebuilt the tool result from `content` + `structuredContent` only, so the server's `_meta` never reached the View. Views carry their pagination `queryRef`, action `actionRef` and task continuation refs in `_meta` (`com.hjsj.hcm/mcp-apps.viewBindings` and friends), so a View rendered from a model-driven call got its rows but no bindings: the pager drew, and every click returned without a request or an error. `_meta` is now forwarded verbatim (and declared in the tool's output schema, which is `additionalProperties: false`), which also restores action buttons and task continuation.
 - **The hosted demo no longer lets one visitor log everyone out.** The hosted server drops `POST /admin/revoke-tokens` (its credentials are public), and the `expire_token` tool revokes only the calling token instead of every token. Client credentials are compared in constant time.
 - **Hosted demo sessions survive Durable Object eviction.** The stored `initialize` request is replayed into the rebuilt transport; before, the next call after an idle gap failed with `Server not initialized`.
 - **Hosted demo tasks run at their own pace.** Each task advances only when its step is due (before, every alarm advanced every task), a session runs at most 5 tasks and holds at most 50, and a step is at least 250 ms.

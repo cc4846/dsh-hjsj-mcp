@@ -213,6 +213,58 @@ describe('ServerToolManager', () => {
     expect((meta.mcpApp.result as any)._sessionToken).toBeUndefined()
   })
 
+  it('forwards _meta through execute and presentationMeta so App bindings reach the view', async () => {
+    const registered: any[] = []
+    const mockToolsService = {
+      register: vi.fn((def: any) => {
+        registered.push(def)
+        return vi.fn()
+      }),
+    }
+
+    const sessionStore = new AppSessionStore()
+    const manager = new ServerToolManager(mockToolsService, sessionStore)
+    // Shape the HRMS (HCM) server uses: views + pagination `queryRef` live in
+    // `_meta`, while the paginated rows themselves live in `structuredContent`.
+    const bindings = {
+      'com.hjsj.hcm/mcp-apps': {
+        viewBindings: [{ resourceId: 'employee-list-table', actionId: 'employee-list-page', queryRef: 'mcpq1.abc' }],
+        uiResourceUri: 'ui://hjsj/rich-view/app.html',
+        schemaVersion: '1.0',
+      },
+    }
+    const mockClient = {
+      callTool: vi.fn().mockResolvedValue({
+        content: [{ type: 'text', text: '121 employees' }],
+        structuredContent: { views: [{ viewType: 'InfoCardList', data: { pagination: { mode: 'remote' } } }] },
+        _meta: bindings,
+      }),
+    } as unknown as Parameters<ServerToolManager['syncServerTools']>[1]
+
+    const tools: Tool[] = [
+      {
+        name: 'query_employee_list',
+        inputSchema: { type: 'object' },
+        _meta: { ui: { resourceUri: 'ui://hjsj/rich-view/app.html' } },
+      },
+    ]
+
+    manager.syncServerTools('hrms', mockClient, tools, {
+      transport: 'stdio',
+      command: 'hrms-srv',
+      allowAppToolCalls: 'allow',
+    })
+
+    const def = registered[0]
+    const execResult = await def.execute({}, { agent: { id: 'agent-1' }, callId: 'call-1' })
+
+    expect(execResult._meta).toEqual(bindings)
+
+    const meta = def.output.presentationMeta({}, execResult)
+    expect(meta.mcpApp.result._meta).toEqual(bindings)
+    expect(meta.mcpApp.result._sessionToken).toBeUndefined()
+  })
+
   it('passes signal and resolved timeout to client.callTool on the main execute path', async () => {
     const registered: any[] = []
     const mockToolsService = {

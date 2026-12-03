@@ -224,6 +224,11 @@ export class ServerToolManager {
                 properties: {
                   content: { type: 'array', items: {} },
                   structuredContent: {},
+                  // `_meta` carries the server's own App bindings (pagination
+                  // `queryRef`, action `actionRef`, task continuations). The App
+                  // reads them from `CallToolResult._meta`, so they must survive
+                  // the host's tool output unchanged.
+                  _meta: { type: 'object', additionalProperties: true },
                   _sessionToken: { type: 'string' },
                 },
                 required: ['content'],
@@ -291,6 +296,11 @@ export class ServerToolManager {
               return {
                 content: result.content,
                 ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent } : {}),
+                // Forward `_meta` verbatim: it is the transport for the server's
+                // App bindings (pagination/action/continuation refs). Dropping it
+                // leaves the App with views but no bindings, so every pagination
+                // or action click becomes a silent no-op.
+                ...(result._meta !== undefined ? { _meta: result._meta } : {}),
                 ...(sessionToken ? { _sessionToken: sessionToken } : {}),
               }
             },
