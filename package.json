@@ -1,7 +1,7 @@
 {
-  "name": "dsh-mcp-apps",
-  "version": "0.3.1-hcm.1",
-  "description": "Universal MCP Apps Host & UI Plugin for DeepSeek Harness (DSH)",
+  "name": "dsh-hjsj-mcp",
+  "version": "0.3.1-hjsj.1",
+  "description": "HJSJ 内部维护的 MCP Apps Host & UI Plugin for DeepSeek Harness（基于 katticot/dsh-mcp-apps）",
   "keywords": [
     "deepseek",
     "deepseek-harness",
@@ -15,13 +15,13 @@
     "sep-1865"
   ],
   "author": "katticot",
-  "homepage": "https://github.com/katticot/dsh-mcp-apps#readme",
+  "homepage": "https://github.com/cc4846/dsh-mcp-apps#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/katticot/dsh-mcp-apps.git"
+    "url": "git+https://github.com/cc4846/dsh-mcp-apps.git"
   },
   "bugs": {
-    "url": "https://github.com/katticot/dsh-mcp-apps/issues"
+    "url": "https://github.com/cc4846/dsh-mcp-apps/issues"
   },
   "type": "module",
   "main": "lib/index.js",
