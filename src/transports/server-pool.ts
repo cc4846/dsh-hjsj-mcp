@@ -28,7 +28,8 @@ import {
   type RemoteServerConfig,
   type ServerConfig,
 } from '../config'
-import type { ResourceSummary, ResourceTemplateSummary, ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
+import type { ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
+import { createResourceProvider, mcpResourceHost } from '../mcp-resource-host'
 import type { AppSessionStore } from '../session-store'
 import type { TaskStore } from '../task-store'
 import {
@@ -290,6 +291,8 @@ export class ServerPool {
   private config: Config
   private toolManager: ServerToolManager
   private servers = new Map<string, ServerInstance>()
+  /** Host resource registrations per server, disposed with the connection. */
+  private resourceProviders = new Map<string, () => void>()
   private refreshSeq = new Map<string, number>()
   private lastAppliedSeq = new Map<string, number>()
   private lifecycleController = new AbortController()
@@ -613,47 +616,45 @@ export class ServerPool {
 
   /**
    * Resources are how many servers hand the model its usage rules ("read
-   * resources/read <uri> before calling this tool"); DSH itself has no resource
-   * channel, so they are exposed as a per-server `read_resource` tool. Servers
-   * that do not implement resources/list answer -32601 and simply get no tool.
+   * resources/read <uri> before calling this tool"). DSH owns the model-facing
+   * resource tools, so a connection only registers itself as a provider: an
+   * evicted or disconnected server stops answering immediately.
    */
   private async refreshResources(serverName: string, client: Client): Promise<void> {
-    let resources: ResourceSummary[] = []
-    let templates: ResourceTemplateSummary[] = []
-    try {
-      // Resources are an optional capability: never call resources/list on a
-      // server that did not declare it (HCM, for one, only declares tools).
-      if (!client.getServerCapabilities()?.resources) {
-        this.toolManager.syncServerResources(serverName, client, [], [])
-        return
-      }
-      const resourcesResult = await client.listResources()
-      resources = (resourcesResult.resources ?? []).map(resource => ({
-        uri: resource.uri,
-        name: resource.name,
-        description: resource.description,
-        mimeType: resource.mimeType,
-      }))
-      try {
-        const templatesResult = await client.listResourceTemplates()
-        templates = (templatesResult.resourceTemplates ?? []).map(template => ({
-          uriTemplate: template.uriTemplate,
-          name: template.name,
-          description: template.description,
-          mimeType: template.mimeType,
-        }))
-      } catch {
-        // Templates are optional even for servers that publish resources.
-        templates = []
-      }
-    } catch {
-      resources = []
-      templates = []
+    // Resources are an optional capability: never advertise a provider for a
+    // server that did not declare it (HCM, for one, only declares tools).
+    if (!client.getServerCapabilities?.()?.resources) {
+      this.disposeResourceProvider(serverName)
+      return
     }
     if (this.lifecycleController.signal.aborted) return
+    // A reconnect replaced the client while this refresh was in flight.
     if (this.servers.get(serverName)?.client !== client) return
-    // Optional call keeps older/hand-rolled tool managers (and their stubs) working.
-    this.toolManager.syncServerResources?.(serverName, client, resources, templates)
+    this.installResourceProvider(serverName)
+  }
+
+  /** Replaces any previous registration so a reconnect never leaks a provider. */
+  private installResourceProvider(serverName: string): void {
+    this.disposeResourceProvider(serverName)
+    const host = mcpResourceHost(this.ctx)
+    if (!host) return
+    const provider = createResourceProvider(serverName, () => this.servers.get(serverName)?.client)
+    try {
+      this.resourceProviders.set(serverName, host.register(serverName, provider))
+    } catch (error) {
+      console.warn(`mcp-apps: cannot register resources for "${serverName}":`, error)
+    }
+  }
+
+  private disposeResourceProvider(serverName: string): void {
+    const dispose = this.resourceProviders.get(serverName)
+    if (!dispose) return
+    this.resourceProviders.delete(serverName)
+    try {
+      dispose()
+    } catch {
+      // Host teardown must not break a disconnect.
+    }
   }
 
   getUiToolsSnapshot(): UiToolDescriptor[] {
@@ -826,6 +827,7 @@ export class ServerPool {
 
   handleServerClose(serverName: string): void {
     this.elicitation?.cancelServer(serverName)
+    this.disposeResourceProvider(serverName)
     this.toolManager.evictServer(serverName)
     this.servers.delete(serverName)
     this.scheduleReconnect(serverName)
@@ -1221,6 +1223,7 @@ export class ServerPool {
     }
 
     this.elicitation?.cancelServer(serverName)
+    this.disposeResourceProvider(serverName)
     this.toolManager.evictServer?.(serverName)
     this.sessionStore?.evictServer(serverName)
     this.taskStore?.cancelServer(serverName)
@@ -1359,6 +1362,7 @@ export class ServerPool {
       } catch (err) {
         console.error(`mcp-apps: error stopping server "${name}":`, err)
       }
+      this.disposeResourceProvider(name)
       this.toolManager.evictServer?.(name)
       this.sessionStore?.evictServer(name)
       this.taskStore?.cancelServer(name)

@@ -91,15 +91,6 @@ export class ServerToolManager {
   /** Raw tool descriptors from the last sync, keyed by server then raw name — lets a reverse app call reuse the same task-aware execution path. Cleared on eviction. */
   private rawTools = new Map<string, Map<string, Tool>>()
 
-  /** Non-ui resources advertised by each server, backing the generic MCP resource tools. */
-  private resourcesByServer = new Map<string, ResourceSummary[]>()
-  /** Resource templates advertised by each server, listed next to concrete resources. */
-  private resourceTemplatesByServer = new Map<string, ResourceTemplateSummary[]>()
-  /** Client handle per server so `read_mcp_resource` can call resources/read. */
-  private resourceClients = new Map<string, Client>()
-  /** Disposers of the two generic resource tools, installed on first resource sync. */
-  private resourceToolDisposers: Array<() => void> = []
-
   private onUiToolsChanged?: () => void
   private defaultTimeoutMs?: number
   private elicitation?: ElicitationBroker
@@ -342,244 +333,6 @@ export class ServerToolManager {
     }
   }
 
-  /**
-   * MCP resources are not reachable from the agent on their own, yet many
-   * servers (HCM included) tell the model to read a URI before calling a tool.
-   * Keep one catalog and expose the same two generic tools Claude Code ships
-   * instead of one `read_resource` tool per server:
-   * `list_mcp_resources({ server? })` and `read_mcp_resource({ server, uri })`.
-   */
-  syncServerResources(
-    serverName: string,
-    client: Client,
-    resources: ResourceSummary[],
-    templates: ResourceTemplateSummary[] = []
-  ): void {
-    const usable = resources.filter(
-      resource =>
-        typeof resource.uri === 'string' &&
-        resource.uri.length > 0 &&
-        !resource.uri.startsWith('ui://')
-    )
-    const usableTemplates = templates.filter(
-      template =>
-        typeof template.uriTemplate === 'string' &&
-        template.uriTemplate.length > 0 &&
-        !template.uriTemplate.startsWith('ui://')
-    )
-    if (usable.length === 0 && usableTemplates.length === 0) {
-      this.resourcesByServer.delete(serverName)
-      this.resourceTemplatesByServer.delete(serverName)
-      this.resourceClients.delete(serverName)
-      if (this.resourcesByServer.size === 0) {
-        this.disposeResourceTools()
-      }
-      return
-    }
-    this.resourcesByServer.set(serverName, usable)
-    this.resourceTemplatesByServer.set(serverName, usableTemplates)
-    this.resourceClients.set(serverName, client)
-    this.installResourceTools()
-  }
-
-  private knownResourceServers(): string[] {
-    return [...this.resourcesByServer.keys()].sort()
-  }
-
-  private installResourceTools(): void {
-    if (this.resourceToolDisposers.length > 0) {
-      return
-    }
-    const servers = () => this.knownResourceServers()
-
-    const listDefinition = {
-      name: 'list_mcp_resources',
-      description: [
-        'List the resources published by connected MCP servers. A tool description may ask you to read one of these URIs before calling it.',
-        'Pass `server` to narrow the listing; read one afterwards with `read_mcp_resource`.',
-      ].join('\n'),
-      parameters: {
-        type: 'object',
-        properties: {
-          server: {
-            type: 'string',
-            description: 'Optional MCP server name. Servers with resources right now: ' + (servers().join(', ') || '(none)') + '.',
-          },
-        },
-        additionalProperties: false,
-      },
-      output: {
-        schema: {
-          type: 'object',
-          properties: { content: { type: 'array', items: {} } },
-          required: ['content'],
-          additionalProperties: false,
-        },
-        render: (_args: unknown, value: { content: unknown }) => [{
-          type: 'text',
-          text: extractText(value.content, 'list_mcp_resources'),
-        }],
-      },
-      execute: async (args: unknown) => {
-        const requested = typeof args === 'object' && args !== null ? (args as { server?: unknown }).server : undefined
-        const names = requested === undefined ? servers() : [typeof requested === 'string' ? requested : '']
-        const blocks: string[] = []
-        for (const name of names) {
-          const client = this.resourceClients.get(name)
-          const live = client ? await this.fetchLiveResources(name, client) : null
-          const entries = live ?? this.resourcesByServer.get(name)
-          if (!entries) {
-            blocks.push(`- ${name || '(empty)'}: unknown server. Servers with resources: ${servers().join(', ') || '(none)'}`)
-            continue
-          }
-          blocks.push(`- ${name} (${entries.length} resources)`)
-          for (const resource of entries.slice(0, 50)) {
-            const description = (resource.description ?? '').replace(/\s+/g, ' ').trim()
-            const suffix = description.length > 160 ? `${description.slice(0, 157)}...` : description
-            const details = [resource.name, suffix].filter(Boolean).join(' - ')
-            blocks.push(`  - ${resource.uri}${details ? ` - ${details}` : ''}`)
-          }
-          if (entries.length > 50) {
-            blocks.push(`  - (${entries.length - 50} more resources not listed; pass the exact URI you saw)`)
-          }
-          const templates = this.resourceTemplatesByServer.get(name) ?? []
-          if (templates.length > 0) {
-            blocks.push(`- ${name} templates (${templates.length}; fill the variables, then read the URI)`)
-            for (const template of templates.slice(0, 30)) {
-              const description = (template.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
-              const details = [template.name, description].filter(Boolean).join(' - ')
-              blocks.push(`  - ${template.uriTemplate}${details ? ` - ${details}` : ''}`)
-            }
-          }
-        }
-        return { content: [{ type: 'text', text: blocks.join('\n') || 'No MCP resources available.' }] }
-      },
-    }
-
-    const readDefinition = {
-      name: 'read_mcp_resource',
-      description: [
-        'Read one resource from a connected MCP server (same shape as Claude Code’s ReadMcpResource).',
-        'Call `list_mcp_resources` first if you do not know the exact URI.',
-      ].join('\n'),
-      parameters: {
-        type: 'object',
-        properties: {
-          server: {
-            type: 'string',
-            description: 'MCP server name. Servers with resources right now: ' + (servers().join(', ') || '(none)') + '.',
-          },
-          uri: { type: 'string', description: 'Resource URI, exactly as published by that server.' },
-        },
-        required: ['server', 'uri'],
-        additionalProperties: false,
-      },
-      output: {
-        schema: {
-          type: 'object',
-          properties: { content: { type: 'array', items: {} } },
-          required: ['content'],
-          additionalProperties: false,
-        },
-        render: (_args: unknown, value: { content: unknown }) => [{
-          type: 'text',
-          text: extractText(value.content, 'read_mcp_resource'),
-        }],
-      },
-      execute: async (args: unknown) => {
-        const raw = typeof args === 'object' && args !== null ? (args as { server?: unknown; uri?: unknown }) : {}
-        const serverName = typeof raw.server === 'string' ? raw.server : ''
-        const uri = typeof raw.uri === 'string' ? raw.uri : ''
-        if (!serverName || !uri) {
-          throw new Error('read_mcp_resource requires a "server" and a "uri" string.')
-        }
-        if (!this.resourcesByServer.has(serverName) && !this.resourceTemplatesByServer.has(serverName)) {
-          throw new Error(`Unknown MCP server "${serverName}". Servers with resources: ${servers().join(', ') || '(none)'}`)
-        }
-        const client = this.resourceClients.get(serverName)
-        if (!client) {
-          throw new Error(`Server "${serverName}" is not connected.`)
-        }
-        // Read straight through, like Claude Code's ReadMcpResource: the server
-        // owns its catalog, so a newly published URI does not need a relisting
-        // round trip before it can be read.
-        const result = await client.readResource({ uri })
-        const content = (result.contents ?? []).map(item => {
-          if (typeof (item as { text?: unknown }).text === 'string') {
-            return { type: 'text', text: (item as { text: string }).text }
-          }
-          const blob = (item as { blob?: unknown }).blob
-          if (typeof blob === 'string') {
-            return {
-              type: 'text',
-              text: `[binary resource ${uri} (${item.mimeType ?? 'application/octet-stream'}), ${Math.ceil((blob.length * 3) / 4)} bytes; base64 omitted]`,
-            }
-          }
-          return { type: 'text', text: JSON.stringify(item) }
-        })
-        return { content }
-      },
-    }
-
-    for (const definition of [listDefinition, readDefinition]) {
-      try {
-        this.resourceToolDisposers.push(this.toolsService.register(definition))
-      } catch (error) {
-        console.error(`mcp-apps: failed to register ${definition.name}:`, error)
-      }
-    }
-  }
-
-  /**
-   * Ask the live server for its resources and refresh the cache. Servers that do
-   * not implement resources/list (or fail) return null so callers can fall back
-   * to the last known catalog. Notification-free servers stay fresh this way.
-   */
-  private async fetchLiveResources(serverName: string, client: Client): Promise<ResourceSummary[] | null> {
-    try {
-      const result = await client.listResources()
-      const usable = (result.resources ?? []).filter(
-        resource =>
-          typeof resource.uri === 'string' &&
-          resource.uri.length > 0 &&
-          !resource.uri.startsWith('ui://')
-      )
-      this.resourcesByServer.set(serverName, usable)
-      // Templates are optional even when resources are supported; a failure
-      // here must not discard the concrete resources we just read.
-      try {
-        const templates = await client.listResourceTemplates()
-        this.resourceTemplatesByServer.set(
-          serverName,
-          (templates.resourceTemplates ?? [])
-            .filter(template => typeof template.uriTemplate === 'string' && !template.uriTemplate.startsWith('ui://'))
-            .map(template => ({
-              uriTemplate: template.uriTemplate,
-              name: template.name,
-              description: template.description,
-              mimeType: template.mimeType,
-            }))
-        )
-      } catch {
-        this.resourceTemplatesByServer.delete(serverName)
-      }
-      return usable
-    } catch {
-      return null
-    }
-  }
-
-  private disposeResourceTools(): void {
-    for (const dispose of this.resourceToolDisposers) {
-      try {
-        dispose()
-      } catch {
-        // Ignored
-      }
-    }
-    this.resourceToolDisposers = []
-  }
-
   evictServer(serverName: string): void {
     if (this.taskStore) {
       if (typeof this.taskStore.cancelServer === 'function') {
@@ -589,12 +342,6 @@ export class ServerToolManager {
       }
     }
     this.sessionStore.evictServer?.(serverName)
-    this.resourcesByServer.delete(serverName)
-    this.resourceTemplatesByServer.delete(serverName)
-    this.resourceClients.delete(serverName)
-    if (this.resourcesByServer.size === 0) {
-      this.disposeResourceTools()
-    }
     const serverDisposers = this.disposers.get(serverName)
     if (serverDisposers) {
       for (const [, dispose] of serverDisposers.entries()) {
@@ -620,14 +367,10 @@ export class ServerToolManager {
 
   disposeAll(): void {
     this.taskStore?.dispose()
-    const serverNames = new Set([...this.disposers.keys(), ...this.resourcesByServer.keys()])
+    const serverNames = new Set([...this.disposers.keys()])
     for (const serverName of serverNames) {
       this.evictServer(serverName)
     }
-    this.disposeResourceTools()
-    this.resourcesByServer.clear()
-    this.resourceTemplatesByServer.clear()
-    this.resourceClients.clear()
     this.uiTools.clear()
     this.fingerprints.clear()
     this.rawTools.clear()
