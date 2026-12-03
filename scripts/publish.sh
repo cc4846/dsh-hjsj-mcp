@@ -4,7 +4,7 @@
 # 用法：
 #   NPM_TOKEN=<token> bash scripts/publish.sh                 # 预检 → 构建 → 测试 → 发布 → 校验
 #   bash scripts/publish.sh --dry-run                          # 只打包，不真正上传
-#   bash scripts/publish.sh --bump-hjsj                        # 先把版本 0.3.1-hjsj.1 提到 .2
+#   bash scripts/publish.sh --bump                       # 先递增版本（预发布 +.1，正式版 +patch）
 #   bash scripts/publish.sh --registry http://host/repo/ --tag next
 #
 # 选项：
@@ -14,7 +14,7 @@
 #   --skip-tests       跳过 test（typecheck 仍执行）
 #   --allow-dirty      允许工作区有未提交改动
 #   --no-verify        发布后不校验仓库里的版本
-#   --bump-hjsj        发布前把 -hjsj.N 递增（不改 git tag）
+#   --bump             发布前递增版本（不改 git tag）：`X.Y.Z-hjsj.N` 序号 +1，正式版 patch +1
 #   -h, --help         显示帮助
 #
 # 认证：优先用 NPM_TOKEN（写入临时 npmrc，不碰 ~/.npmrc）；
@@ -39,7 +39,7 @@ while [[ $# -gt 0 ]]; do
     --skip-tests) SKIP_TESTS=1; shift ;;
     --allow-dirty) ALLOW_DIRTY=1; shift ;;
     --no-verify) VERIFY=0; shift ;;
-    --bump-hjsj) BUMP=1; shift ;;
+    --bump|--bump-hjsj) BUMP=1; shift ;;
     -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "未知参数：$1（-h 查看用法）" >&2; exit 2 ;;
   esac
@@ -98,24 +98,25 @@ else
 fi
 
 if [[ "$BUMP" -eq 1 ]]; then
-  step "递增 hjsj 版本"
+  step "递增版本"
   if [[ "$VERSION" =~ ^(.+)-hjsj\.([0-9]+)$ ]]; then
     next="${BASH_REMATCH[1]}-hjsj.$((BASH_REMATCH[2] + 1))"
     npm version "$next" --no-git-tag-version >/dev/null
-    VERSION="$(pkg_field '.version')"
-    ok "版本 -> $VERSION（记得提交这次改动）"
-    if [[ "$ALLOW_DIRTY" -eq 0 ]]; then
-      ALLOW_DIRTY=1
-      printf '  版本变动后允许未提交改动继续发布\n'
-    fi
   else
-    die "版本 $VERSION 不是 -hjsj.N 形式，无法自动递增"
+    # 正式版（无 -hjsj 后缀）递增 patch，避免手改漏掉。
+    npm version patch --no-git-tag-version >/dev/null
+  fi
+  VERSION="$(pkg_field '.version')"
+  ok "版本 -> $VERSION（记得提交这次改动）"
+  if [[ "$ALLOW_DIRTY" -eq 0 ]]; then
+    ALLOW_DIRTY=1
+    printf '  版本变动后允许未提交改动继续发布\n'
   fi
 fi
 
 published="$(npm view "$NAME@$VERSION" version --registry "$REGISTRY" 2>/dev/null || true)"
 if [[ "$published" == "$VERSION" ]]; then
-  die "$NAME@$VERSION 已经发布过了；用 --bump-hjsj 或手动改版本号"
+  die "$NAME@$VERSION 已经发布过了；用 --bump 或手动改版本号"
 fi
 ok "目标版本未发布"
 
