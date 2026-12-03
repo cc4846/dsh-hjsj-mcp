@@ -15,13 +15,13 @@
     "sep-1865"
   ],
   "author": "katticot",
-  "homepage": "https://github.com/cc4846/dsh-mcp-apps#readme",
+  "homepage": "https://github.com/cc4846/dsh-hjsj-mcp#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/cc4846/dsh-mcp-apps.git"
+    "url": "git+https://github.com/cc4846/dsh-hjsj-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/cc4846/dsh-mcp-apps/issues"
+    "url": "https://github.com/cc4846/dsh-hjsj-mcp/issues"
   },
   "type": "module",
   "main": "lib/index.js",
