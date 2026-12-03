@@ -42,6 +42,7 @@ export interface MaskedOAuthConfig {
   clientId?: string
   hasClientSecret: boolean
   scopes?: string[]
+  forwardHeaders?: boolean
 }
 
 export interface MaskedUiServerConfig {
@@ -133,9 +134,11 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
   const [transport, setTransport] = useState<'streamable-http' | 'sse'>(initialConfig?.transport ?? 'streamable-http')
   const [authMode, setAuthMode] = useState<AuthMode>(() => initialAuthMode(initialConfig))
   const [hasExternalUrl, setHasExternalUrl] = useState(() => initialConfig?.hasExternalUrl ?? true)
-  // Stored headers are kept when saving in an OAuth mode (a connector can carry
-  // both); this is the escape hatch that lets the user drop one deliberately.
-  const [droppedHeaderKeys, setDroppedHeaderKeys] = useState<string[]>([])
+  // Headers reach the MCP endpoint in every auth mode; the OAuth flow reuses
+  // them for same-origin requests, and `forwardHeaders` opts in to sending them
+  // to a cross-origin authorization server too.
+  const [forwardHeaders, setForwardHeaders] = useState(() =>
+    Boolean(initialConfig?.oauth && initialConfig.oauth !== true && initialConfig.oauth.forwardHeaders))
   const [probeError, setProbeError] = useState<string | null>(null)
 
   // Header / Bearer auth state
@@ -270,22 +273,13 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
       parsedMaxRetries = Math.floor(n)
     }
 
-    let headers: Record<string, string> | undefined
+    // One header editor serves every auth mode: a connector can carry stored
+    // headers and OAuth at once (an OAuth-protected gateway that also wants an
+    // application header), and `none` is still the explicit request for no
+    // headers at all.
+    let headers: Record<string, string> = {}
     const preserveHeaderKeys: string[] = []
-    // A connector can carry both stored headers and OAuth (YAML import allows
-    // that). Choosing an OAuth mode would otherwise send `headers: {}` and
-    // silently delete them, so re-send the stored keys with empty values and let
-    // the host restore them from the stored config. Choosing `none` is an
-    // explicit request for no authentication and clears them instead.
-    const storedHeaderKeys = Object.keys(initialConfig?.headers ?? {})
-    const keptStoredHeaderKeys = storedHeaderKeys.filter(k => !droppedHeaderKeys.includes(k))
-    const preservesStoredHeaders = activeAuth !== 'header' && activeAuth !== 'none' && !originChanged
-    if (preservesStoredHeaders && keptStoredHeaderKeys.length > 0) {
-      headers = Object.fromEntries(keptStoredHeaderKeys.map(k => [k, '']))
-      preserveHeaderKeys.push(...keptStoredHeaderKeys)
-    }
-    if (activeAuth === 'header') {
-      headers = {}
+    if (activeAuth !== 'none') {
       for (const entry of headerEntries) {
         const k = entry.key.trim()
         if (!k) continue
@@ -296,7 +290,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
           preserveHeaderKeys.push(k)
         }
       }
-      if (Object.keys(headers).length === 0) {
+      if (activeAuth === 'header' && Object.keys(headers).length === 0) {
         setError('Enter at least one header or Bearer token')
         return
       }
@@ -309,7 +303,13 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
       .filter(Boolean)
 
     if (activeAuth === 'oauth-dcr') {
-      oauth = scopes.length > 0 ? { grantType: 'authorization_code', scopes } : true
+      oauth = scopes.length > 0 || forwardHeaders
+        ? {
+            grantType: 'authorization_code',
+            ...(scopes.length > 0 ? { scopes } : {}),
+            ...(forwardHeaders ? { forwardHeaders: true } : {}),
+          }
+        : true
     } else if (activeAuth === 'oauth-static' || activeAuth === 'oauth-m2m') {
       const grantType = activeAuth === 'oauth-m2m' ? 'client_credentials' : 'authorization_code'
       const trimmedClientId = clientId.trim()
@@ -328,6 +328,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
         ...(clientSecret.length > 0 ? { clientSecret } : {}),
         preserveClientSecret: !originChanged && hasExistingClientSecret && clientSecret.length === 0,
         ...(scopes.length > 0 ? { scopes } : {}),
+        ...(forwardHeaders ? { forwardHeaders: true } : {}),
       }
     }
 
@@ -420,18 +421,9 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
   }
 
   const removeHeaderRow = (id: number) => {
-    // Deleting a row for a stored header also drops it from the stored set, so
-    // switching to an OAuth mode cannot re-list (and silently re-send) a header
-    // the user just deleted from the header view.
-    const removed = headerEntries.find(item => item.id === id)
-    const removedKey = removed?.key.trim()
-    if (removedKey && Object.hasOwn(initialConfig?.headers ?? {}, removedKey)) {
-      setDroppedHeaderKeys(prev => prev.includes(removedKey) ? prev : [...prev, removedKey])
-    }
     setHeaderEntries(prev => prev.filter(item => item.id !== id))
   }
 
-  const storedHeaderKeysForUi = Object.keys(initialConfig?.headers ?? {})
   const showExternalUrlNotice = (authMode === 'oauth-dcr' || authMode === 'oauth-static') && !hasExternalUrl
 
   return (
@@ -588,36 +580,6 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
               </select>
             </div>
 
-            {authMode !== 'header' && authMode !== 'none' && storedHeaderKeysForUi.length > 0 ? (
-              <div style={FIELD_STYLE} data-mcp-apps-stored-headers>
-                <span style={LABEL_STYLE}>Stored request headers</span>
-                {storedHeaderKeysForUi.map(key => {
-                  const dropped = droppedHeaderKeys.includes(key)
-                  return (
-                    <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                      <code style={{ flex: '1 1 auto' }}>{key}</code>
-                      <span style={{ color: 'var(--dsw-alias-label-secondary, #4b5563)' }}>
-                        {dropped ? 'will be removed' : originChanged ? 'cleared (URL origin changed)' : 'kept on save'}
-                      </span>
-                      {!originChanged ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          aria-label={`${dropped ? 'Keep' : 'Remove'} stored header ${key}`}
-                          onClick={() => setDroppedHeaderKeys(prev => dropped ? prev.filter(k => k !== key) : [...prev, key])}
-                          className="mcpConnLink"
-                          style={LINK_BTN_STYLE}
-                          data-mcp-apps-toggle-header={key}
-                        >
-                          {dropped ? 'Keep' : 'Remove'}
-                        </button>
-                      ) : null}
-                    </div>
-                  )
-                })}
-              </div>
-            ) : null}
-
             {showExternalUrlNotice ? (
               <div style={WARNING_BOX_STYLE} role="note" data-mcp-apps-external-url-hint>
                 Browser sign-in completes against this host's loopback callback, so it only works from a
@@ -626,10 +588,14 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
               </div>
             ) : null}
 
-            {authMode === 'header' ? (
-              <div style={FIELD_STYLE}>
+            {authMode !== 'none' ? (
+              <div style={FIELD_STYLE} data-mcp-apps-header-editor>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={LABEL_STYLE}>Request headers</span>
+                  <span style={LABEL_STYLE}>
+                    {authMode === 'header'
+                      ? 'Request headers'
+                      : 'Request headers (sent to the MCP server; also used by its OAuth flow)'}
+                  </span>
                   <button type="button" onClick={addHeaderRow} disabled={busy} style={LINK_BTN_STYLE}>
                     + Add header
                   </button>
@@ -674,6 +640,25 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                   </div>
                 ))}
               </div>
+            ) : null}
+
+            {authMode === 'oauth-dcr' || authMode === 'oauth-static' || authMode === 'oauth-m2m' ? (
+              <label
+                style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12, cursor: 'pointer' }}
+                data-mcp-apps-forward-headers
+              >
+                <input
+                  type="checkbox"
+                  checked={forwardHeaders}
+                  onChange={e => setForwardHeaders(e.target.checked)}
+                  disabled={busy}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  Send these headers to the authorization server too — only needed when it runs on a
+                  different origin than the MCP server (e.g. a shared SSO host).
+                </span>
+              </label>
             ) : null}
 
             {authMode === 'oauth-static' || authMode === 'oauth-m2m' ? (

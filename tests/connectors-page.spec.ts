@@ -355,11 +355,13 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     await act(async () => {
       ;(modal.querySelector('[aria-label="Remove header X-Api-Key"]') as HTMLButtonElement).click()
     })
-    // ...then switch to an OAuth mode: the deleted headermust not come back.
+    // ...then switch to an OAuth mode: the deleted header must not come back.
     await act(async () => {
       setInputValue(modal.querySelector('#dsh-mcp-connector-auth') as HTMLSelectElement, 'oauth-dcr')
     })
-    expect(modal.querySelector('[data-mcp-apps-stored-headers]')?.textContent).toContain('will be removed')
+    const editor = modal.querySelector('[data-mcp-apps-header-editor]')!
+    expect(editor.querySelectorAll('input[type="text"]')).toHaveLength(1)
+    expect(editor.textContent).not.toContain('X-Api-Key')
 
     await act(async () => {
       Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Save')!.click()
@@ -660,8 +662,9 @@ describe('ConnectorsPage & AddConnectorModal', () => {
 
     const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
 
-    // Stored headers are listed with an explicit escape hatch in OAuth modes.
-    expect(modal.querySelector('[data-mcp-apps-stored-headers]')).not.toBeNull()
+    // The same editor stays available in OAuth modes, so stored headers remain
+    // editable (add, rename, drop) instead of only removable.
+    expect(modal.querySelector('[data-mcp-apps-header-editor]')).not.toBeNull()
 
     // Switching to dynamic registration must still preserve them.
     await act(async () => {
@@ -681,6 +684,83 @@ describe('ConnectorsPage & AddConnectorModal', () => {
       headers: { 'X-Api-Key': '', Authorization: '' },
       preserveHeaderKeys: ['X-Api-Key', 'Authorization'],
       oauth: true,
+    }))
+  })
+
+  it('sends edited headers on an OAuth connector and forwards them when asked', async () => {
+    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'hjmcp',
+            transport: 'streamable-http',
+            connected: false,
+            toolCount: 0,
+            uiToolCount: 0,
+            source: 'ui',
+            authKind: 'oauth',
+            oauth: { state: 'unauthenticated', grantType: 'authorization_code' },
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/servers/config') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'hjmcp',
+            transport: 'streamable-http',
+            url: 'http://127.0.0.1:8089/hrms/mcp',
+            headers: {},
+            secretKeys: [],
+            oauth: { grantType: 'authorization_code' },
+            allowAppToolCalls: 'deny',
+            enableTasks: false,
+            hasExternalUrl: true,
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/servers/upsert') return { ok: true as const, value: { server: {} } }
+      return { ok: true as const, value: [] }
+    })
+    await renderPage(call)
+
+    await act(async () => {
+      ;(container!.querySelector('[data-mcp-apps-menu-trigger="hjmcp"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      Array.from(container!.querySelectorAll<HTMLButtonElement>('[data-mcp-apps-menu="hjmcp"] button'))
+        .find(b => b.textContent === 'Edit')!
+        .click()
+    })
+
+    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
+    await act(async () => {
+      setInputValue(modal.querySelector('#dsh-mcp-connector-auth') as HTMLSelectElement, 'oauth-dcr')
+    })
+    const editor = modal.querySelector('[data-mcp-apps-header-editor]')!
+    const nameInput = editor.querySelector('[aria-label="Header name"]') as HTMLInputElement
+    const valueInput = editor.querySelector('[aria-label="Header value"]') as HTMLInputElement
+    await act(async () => {
+      setInputValue(nameInput as HTMLInputElement, 'X-MCP-APP-ID')
+      setInputValue(valueInput as HTMLInputElement, 'HRAI')
+    })
+
+    const forward = modal.querySelector('[data-mcp-apps-forward-headers] input[type="checkbox"]') as HTMLInputElement
+    expect(forward.checked).toBe(false)
+    await act(async () => {
+      forward.click()
+    })
+
+    await act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Save')!.click()
+      await Promise.resolve()
+    })
+
+    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/upsert', expect.objectContaining({
+      name: 'hjmcp',
+      headers: { 'X-MCP-APP-ID': 'HRAI' },
+      oauth: { grantType: 'authorization_code', forwardHeaders: true },
     }))
   })
 
@@ -732,13 +812,11 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     })
 
     const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    const toggle = modal.querySelector('[data-mcp-apps-toggle-header="X-Api-Key"]') as HTMLButtonElement
-    expect(toggle.getAttribute('aria-label')).toBe('Remove stored header X-Api-Key')
+    const dropRow = modal.querySelector('[aria-label="Remove header X-Api-Key"]') as HTMLButtonElement
     await act(async () => {
-      toggle.click()
+      dropRow.click()
     })
-    expect((modal.querySelector('[data-mcp-apps-toggle-header="X-Api-Key"]') as HTMLButtonElement).getAttribute('aria-label'))
-      .toBe('Keep stored header X-Api-Key')
+    expect(modal.querySelector('[data-mcp-apps-header-editor]')?.textContent).not.toContain('X-Api-Key')
     await act(async () => {
       Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Save')!.click()
       await Promise.resolve()
