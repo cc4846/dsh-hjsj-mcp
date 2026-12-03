@@ -1,3 +1,6 @@
+
+/** Package name, injected by tsdown's `define` (see tsdown.config.ts). */
+export const PLUGIN_PACKAGE_NAME = typeof __PKG_NAME__ !== 'undefined' ? __PKG_NAME__ : 'dsh-hjsj-mcp'
 /**
  * Default maximum size, in bytes, of a single incoming protocol message
  * (a stdio line, an SSE event, or a streamable-http response body) before

@@ -6,7 +6,7 @@ import { discoverOAuthServerInfo } from '@modelcontextprotocol/sdk/client/auth.j
 import type { FetchLike, Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
 import { expandEnvVars, type RemoteServerConfig } from '../config'
-import { DEFAULT_MAX_MESSAGE_BYTES } from '../constants'
+import { DEFAULT_MAX_MESSAGE_BYTES, PLUGIN_PACKAGE_NAME } from '../constants'
 
 export { DEFAULT_MAX_MESSAGE_BYTES }
 
@@ -476,7 +476,7 @@ export async function probeRemoteServer(
         params: {
           protocolVersion: '2025-03-26',
           capabilities: {},
-          clientInfo: { name: 'dsh-mcp-apps', version },
+          clientInfo: { name: PLUGIN_PACKAGE_NAME, version },
         },
       }),
       signal,

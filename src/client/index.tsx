@@ -5,6 +5,7 @@ import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { McpAppToolView, type UiToolInfo } from './McpAppToolView'
 import { ConnectorsPage } from './ConnectorsPage'
 import { ElicitationOverlay } from './ElicitationOverlay'
+import { PLUGIN_PACKAGE_NAME } from '../constants'
 
 export const inject = ['connection', 'slots']
 
@@ -13,7 +14,6 @@ export const inject = ['connection', 'slots']
  * (`package.json#name`). Deliberately NOT the cordis plugin id exported as `name`
  * from `../index` ("mcp-apps").
  */
-const PLUGIN_PACKAGE_NAME = 'dsh-mcp-apps'
 
 export type ToolViewSlotProps = ToolCallViewProps
 

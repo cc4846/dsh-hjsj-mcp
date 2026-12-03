@@ -14,6 +14,7 @@ import {
 } from './AddConnectorModal'
 import { ToolsDrawer } from './ToolsDrawer'
 import { useSurfaceColors } from './surface'
+import { PLUGIN_PACKAGE_NAME } from '../constants'
 
 export interface ConnectorsPageProps {
   connection: ClientConnectionRpc
@@ -256,7 +257,7 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
           </div>
           {showPluginAttribution ? (
             <span style={ATTRIBUTION_BADGE_STYLE} data-mcp-apps-attribution>
-              Provided by dsh-mcp-apps
+              Provided by {PLUGIN_PACKAGE_NAME}
             </span>
           ) : null}
         </div>

@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const artifactPath = path.join(root, 'lib/client.js')
+const packageName = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { name: string }).name
 const documentedModules = new Set([
   '@deepseek-ai/dsh-client-connection',
   '@deepseek-ai/dsh-client-ui-tool',
@@ -52,9 +53,9 @@ describe('browser client artifact', () => {
       AbortController,
     }, { filename: artifactPath })
 
-    expect(loaded.has('dsh-mcp-apps')).toBe(true)
+    expect(loaded.has(packageName)).toBe(true)
     expect([...requestedModules].sort()).toEqual(['react', 'react/jsx-runtime'])
-    const plugin = loaded.get('dsh-mcp-apps') as {
+    const plugin = loaded.get(packageName) as {
       apply?: (ctx: any) => () => void
       inject?: string[]
     }

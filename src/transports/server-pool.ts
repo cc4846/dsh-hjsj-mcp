@@ -5,6 +5,7 @@ import {
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js'
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge'
+import { PLUGIN_PACKAGE_NAME } from '../constants'
 import {
   UnauthorizedError,
   discoverOAuthServerInfo,
@@ -414,7 +415,7 @@ export class ServerPool {
     this.elicitation?.cancelServer(serverName)
 
     const client = new Client({
-      name: 'dsh-mcp-apps',
+      name: PLUGIN_PACKAGE_NAME,
       version: __PKG_VERSION__,
     }, {
       capabilities: this.clientCapabilities(serverConfig),

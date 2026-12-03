@@ -2,6 +2,7 @@ import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.
 import { ClientCredentialsProvider } from '@modelcontextprotocol/sdk/client/auth-extensions.js'
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js'
 import type { OAuthOptions } from '../config'
+import { PLUGIN_PACKAGE_NAME } from '../constants'
 import { OAuthTokenStore, type StoredOAuthTokens } from './oauth-token-store'
 
 function toWireTokens(tokens: StoredOAuthTokens): OAuthTokens {
@@ -54,7 +55,7 @@ export class RemoteOAuthProvider implements OAuthClientProvider {
 
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: 'dsh-mcp-apps',
+      client_name: PLUGIN_PACKAGE_NAME,
       redirect_uris: [this.redirectUrl],
       grant_types: ['authorization_code', 'refresh_token'],
       token_endpoint_auth_method: this.options.clientSecret ? 'client_secret_post' : 'none',
@@ -151,7 +152,7 @@ export class ClientCredentialsOAuthProvider implements OAuthClientProvider {
     this.delegate = new ClientCredentialsProvider({
       clientId: options.clientId,
       clientSecret: options.clientSecret,
-      clientName: 'dsh-mcp-apps',
+      clientName: PLUGIN_PACKAGE_NAME,
       scope: options.scopes?.join(' '),
     })
   }

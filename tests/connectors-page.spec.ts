@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConnectorsPage } from '../src/client/ConnectorsPage'
 import { groupToolsByNamespace } from '../src/client/ToolsDrawer'
+import { PLUGIN_PACKAGE_NAME } from '../src/constants'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -1062,7 +1063,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it('renders Provided by dsh-mcp-apps attribution when showPluginAttribution is true and shows empty state CTA', async () => {
+  it('renders the plugin attribution when showPluginAttribution is true and shows empty state CTA', async () => {
     const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
       if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
       return { ok: true as const, value: [] }
@@ -1080,7 +1081,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
       await Promise.resolve()
     })
 
-    expect(container.querySelector('[data-mcp-apps-attribution]')?.textContent).toBe('Provided by dsh-mcp-apps')
+    expect(container.querySelector('[data-mcp-apps-attribution]')?.textContent).toBe(`Provided by ${PLUGIN_PACKAGE_NAME}`)
     const search = container.querySelector('input[type="search"]') as HTMLInputElement
     expect(search.placeholder).toBe('Search MCP servers…')
     expect(search.parentElement?.querySelector('svg')).not.toBeNull()

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/ext-apps/app-bridge'
 import { apply } from '../src/client'
+import { PLUGIN_PACKAGE_NAME } from '../src/constants'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -65,7 +66,7 @@ describe('client plugin discovery and tool view registration', () => {
     const dispose = apply(fixture.context as never)
 
     expect(fixture.register).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'plugins.bundle.config', key: 'dsh-mcp-apps' }),
+      expect.objectContaining({ name: 'plugins.bundle.config', key: PLUGIN_PACKAGE_NAME }),
       expect.any(Function),
     )
     expect(fixture.register).toHaveBeenCalledWith(
