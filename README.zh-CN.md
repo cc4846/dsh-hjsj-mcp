@@ -29,6 +29,7 @@
 - **内置 MCP Servers 管理界面**：在 **插件 → MCP Servers** 里添加、探测、编辑、热重载、查看远端 MCP 服务器，无需重启 DSH。
 - **App 动作（`tools/call` 与 `ui/message`）**：按服务器开关 `allowAppToolCalls`（默认 `'deny'`）与 `allowAppMessages`（默认 `'approve'`，带来源标记与频率限制）。
 - **宿主链接跳转（`ui/open-link`）**：App 可请求宿主在新标签页打开经校验的 `http(s)` 链接；宿主声明 `openLinks`，URL 被拒或 `window.open` 失败时返回 `{ isError: true }`。
+- **MCP 资源读取工具**：服务器发布的资源（例如 `hrms://…/query-rules`）会汇总进该服务器专属的 `mcp__<server>__read_resource` 工具，让「先读 resources/read 再调用」的工具真正可用；`ui://` 的 App 文档不暴露。
 - **MCP Elicitation（`form` + `url`）**：支持 [MCP Elicitation（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) 的表单/URL 提示（宿主级遮罩），并在 `-32042`（`UrlElicitationRequired`）时自动重试一次。
 - **可选的 MCP Tasks**：支持 [MCP Tasks（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)（`enableTasks: true`），带实时状态与逐个任务的 **取消**。
 - **原生 OAuth**：浏览器 PKCE + DCR（[MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)）与机器对机器的 [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials)（`io.modelcontextprotocol/oauth-client-credentials`、`client_secret_basic`）。配置的 `headers` 会带在同源 OAuth 请求上；授权服务器跨源时用 `oauth.forwardHeaders: true` 一并转发。

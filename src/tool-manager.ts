@@ -46,6 +46,14 @@ export interface ToolsService {
   register(definition: unknown): () => void
 }
 
+/** One resource as advertised by a server's `resources/list`, with `ui://` filtered out. */
+export interface ResourceSummary {
+  uri: string
+  name?: string
+  description?: string
+  mimeType?: string
+}
+
 export function computeToolFingerprint(tool: Tool, resourceUri?: string): string {
   const content = JSON.stringify({
     description: tool.description ?? '',
@@ -70,6 +78,11 @@ export class ServerToolManager {
   private toolSummaries = new Map<string, ToolSummary[]>()
   /** Raw tool descriptors from the last sync, keyed by server then raw name — lets a reverse app call reuse the same task-aware execution path. Cleared on eviction. */
   private rawTools = new Map<string, Map<string, Tool>>()
+
+  /** Disposer of the per-server `read_resource` tool, keyed by server. */
+  private resourceDisposers = new Map<string, () => void>()
+  /** Fingerprint of the resource list that produced each `read_resource` tool. */
+  private resourceFingerprints = new Map<string, string>()
 
   private onUiToolsChanged?: () => void
   private defaultTimeoutMs?: number
@@ -313,6 +326,129 @@ export class ServerToolManager {
     }
   }
 
+  /**
+   * Registers one `read_resource` tool per server so the model can follow a
+   * tool description that says "read resources/read … first" — MCP resources
+   * are not otherwise reachable from the agent. Servers without resources (or
+   * that only publish `ui://` app documents) get no extra tool.
+   */
+  syncServerResources(serverName: string, client: Client, resources: ResourceSummary[]): void {
+    const usable = resources.filter(
+      resource =>
+        typeof resource.uri === 'string' &&
+        resource.uri.length > 0 &&
+        !resource.uri.startsWith('ui://')
+    )
+    if (usable.length === 0) {
+      this.disposeServerResourceTool(serverName)
+      return
+    }
+
+    const fingerprint = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(usable.map(resource => [resource.uri, resource.name ?? '', resource.description ?? '', resource.mimeType ?? ''])))
+      .digest('hex')
+    const existingDisposer = this.resourceDisposers.get(serverName)
+    if (existingDisposer && this.resourceFingerprints.get(serverName) === fingerprint) {
+      return
+    }
+    if (existingDisposer) {
+      this.disposeServerResourceTool(serverName)
+    }
+
+    const publicName = publicToolName(serverName, 'read_resource')
+    // A server may already publish a tool with this name; leave the real tool alone.
+    if (this.disposers.get(serverName)?.has(publicName)) {
+      return
+    }
+
+    const listed = usable.slice(0, 50)
+    const lines = listed.map(resource => {
+      const description = (resource.description ?? '').replace(/\s+/g, ' ').trim()
+      const suffix = description.length > 160 ? `${description.slice(0, 157)}...` : description
+      const details = [resource.name, suffix].filter(Boolean).join(' — ')
+      return `- ${resource.uri}${details ? ` — ${details}` : ''}`
+    })
+    const remainder = usable.length - listed.length
+    const description = [
+      `Read a resource published by the "${serverName}" MCP server. Tools on this server may ask you to read one of these URIs before calling them.`,
+      '',
+      'Available resources:',
+      ...lines,
+      ...(remainder > 0 ? [`- (${remainder} more resources not listed; ask the user for the exact URI if needed)`] : []),
+      '',
+      'Call with {"uri": "<one of the URIs above>"}.',
+    ].join('\n')
+
+    const definition = {
+      name: publicName,
+      description,
+      parameters: {
+        type: 'object',
+        properties: {
+          uri: { type: 'string', description: 'Resource URI, exactly as listed in this tool description.' },
+        },
+        required: ['uri'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            content: { type: 'array', items: {} },
+          },
+          required: ['content'],
+          additionalProperties: false,
+        },
+        render: (_args: unknown, value: { content: unknown }) => [{
+          type: 'text',
+          text: extractText(value.content, 'read_resource'),
+        }],
+      },
+      execute: async (args: unknown) => {
+        const uri = typeof args === 'object' && args !== null ? (args as { uri?: unknown }).uri : undefined
+        if (typeof uri !== 'string' || uri.length === 0) {
+          throw new Error('read_resource requires a "uri" string.')
+        }
+        if (!usable.some(resource => resource.uri === uri)) {
+          throw new Error(`Unknown resource "${uri}" on server "${serverName}". Available: ${usable.slice(0, 10).map(resource => resource.uri).join(', ')}`)
+        }
+        const result = await client.readResource({ uri })
+        const content = (result.contents ?? []).map(item => {
+          if (typeof (item as { text?: unknown }).text === 'string') {
+            return { type: 'text', text: (item as { text: string }).text }
+          }
+          const blob = (item as { blob?: unknown }).blob
+          if (typeof blob === 'string') {
+            return {
+              type: 'text',
+              text: `[binary resource ${uri} (${item.mimeType ?? 'application/octet-stream'}), ${Math.ceil((blob.length * 3) / 4)} bytes; base64 omitted]`,
+            }
+          }
+          return { type: 'text', text: JSON.stringify(item) }
+        })
+        return { content }
+      },
+    }
+
+    const disposer = this.toolsService.register(definition)
+    this.resourceDisposers.set(serverName, disposer)
+    this.resourceFingerprints.set(serverName, fingerprint)
+  }
+
+  private disposeServerResourceTool(serverName: string): void {
+    const disposer = this.resourceDisposers.get(serverName)
+    if (disposer) {
+      try {
+        disposer()
+      } catch {
+        // Ignored
+      }
+      this.resourceDisposers.delete(serverName)
+    }
+    this.resourceFingerprints.delete(serverName)
+  }
+
   evictServer(serverName: string): void {
     if (this.taskStore) {
       if (typeof this.taskStore.cancelServer === 'function') {
@@ -322,6 +458,7 @@ export class ServerToolManager {
       }
     }
     this.sessionStore.evictServer?.(serverName)
+    this.disposeServerResourceTool(serverName)
     const serverDisposers = this.disposers.get(serverName)
     if (serverDisposers) {
       for (const [, dispose] of serverDisposers.entries()) {
@@ -347,7 +484,8 @@ export class ServerToolManager {
 
   disposeAll(): void {
     this.taskStore?.dispose()
-    for (const [serverName] of this.disposers.entries()) {
+    const serverNames = new Set([...this.disposers.keys(), ...this.resourceDisposers.keys()])
+    for (const serverName of serverNames) {
       this.evictServer(serverName)
     }
     this.uiTools.clear()

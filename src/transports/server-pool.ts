@@ -27,7 +27,7 @@ import {
   type RemoteServerConfig,
   type ServerConfig,
 } from '../config'
-import type { ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
+import type { ResourceSummary, ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
 import type { AppSessionStore } from '../session-store'
 import type { TaskStore } from '../task-store'
 import {
@@ -596,6 +596,27 @@ export class ServerPool {
 
     const serverConfig = this.config.servers[serverName]
     this.toolManager.syncServerTools(serverName, client, toolsResult.tools, serverConfig)
+
+    // Resources are how many servers hand the model its usage rules ("read
+    // resources/read <uri> before calling this tool"); DSH itself has no resource
+    // channel, so expose them as a per-server `read_resource` tool. Servers that
+    // do not implement resources/list answer -32601 and simply get no tool.
+    let resources: ResourceSummary[] = []
+    try {
+      const resourcesResult = await client.listResources()
+      resources = (resourcesResult.resources ?? []).map(resource => ({
+        uri: resource.uri,
+        name: resource.name,
+        description: resource.description,
+        mimeType: resource.mimeType,
+      }))
+    } catch {
+      resources = []
+    }
+    if (this.lifecycleController.signal.aborted) return
+    if (this.servers.get(serverName)?.client !== client) return
+    // Optional call keeps older/hand-rolled tool managers (and their stubs) working.
+    this.toolManager.syncServerResources?.(serverName, client, resources)
   }
 
   getUiToolsSnapshot(): UiToolDescriptor[] {
