@@ -128,6 +128,14 @@ function initialAuthMode(cfg?: MaskedUiServerConfig): AuthMode {
 export function AddConnectorModal({ connection, mode, initialConfig, onClose, onSaved }: AddConnectorModalProps) {
   const t = useTranslate()
   const surface = useSurfaceColors()
+  // The native select popup is painted from the option background, which falls
+  // back to Canvas (~black) when the host token is missing; reuse the dialog
+  // surface so the open list matches the form.
+  const selectStyle: React.CSSProperties = { ...SELECT_STYLE, ...surface }
+  const selectPopupStyle = {
+    '--mcp-apps-popup-bg': surface.background,
+    '--mcp-apps-popup-fg': surface.color,
+  } as React.CSSProperties
   const isEdit = mode === 'edit' && Boolean(initialConfig)
 
   const [step, setStep] = useState<'url' | 'configure'>(isEdit ? 'configure' : 'url')
@@ -565,7 +573,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                 value={authMode}
                 onChange={e => setAuthMode(e.target.value as AuthMode)}
                 disabled={busy}
-                style={SELECT_STYLE}
+                style={{ ...selectStyle, ...selectPopupStyle }}
               >
                 <option value="none">{t('addConnector.auth.none')}</option>
                 <option value="header">{t('addConnector.auth.header')}</option>
@@ -659,7 +667,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                     value={clientId}
                     onChange={e => setClientId(e.target.value)}
                     disabled={busy}
-                    style={SELECT_STYLE}
+                    style={{ ...selectStyle, ...selectPopupStyle }}
                   />
                 </div>
                 <div style={FIELD_STYLE}>
@@ -709,7 +717,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       value={transport}
                       onChange={e => setTransport(e.target.value as 'streamable-http' | 'sse')}
                       disabled={busy}
-                      style={SELECT_STYLE}
+                      style={{ ...selectStyle, ...selectPopupStyle }}
                     >
                       <option value="streamable-http">{t('addConnector.transport.streamable')}</option>
                       <option value="sse">{t('addConnector.transport.sse')}</option>
@@ -736,7 +744,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       value={allowAppToolCalls}
                       onChange={e => setAllowAppToolCalls(e.target.value as 'deny' | 'approve')}
                       disabled={busy}
-                      style={SELECT_STYLE}
+                      style={{ ...selectStyle, ...selectPopupStyle }}
                     >
                       <option value="deny">{t('addConnector.appCalls.deny')}</option>
                       <option value="approve">{t('addConnector.appCalls.approve')}</option>
@@ -749,7 +757,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       value={allowAppMessages}
                       onChange={e => setAllowAppMessages(e.target.value as 'deny' | 'approve')}
                       disabled={busy}
-                      style={SELECT_STYLE}
+                      style={{ ...selectStyle, ...selectPopupStyle }}
                     >
                       <option value="approve">{t('addConnector.appMessages.approve')}</option>
                       <option value="deny">{t('addConnector.appCalls.deny')}</option>
@@ -762,7 +770,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       value={elicitation}
                       onChange={e => setElicitation(e.target.value as 'deny' | 'form')}
                       disabled={busy}
-                      style={SELECT_STYLE}
+                      style={{ ...selectStyle, ...selectPopupStyle }}
                     >
                       <option value="form">{t('addConnector.elicitation.form')}</option>
                       <option value="deny">{t('addConnector.appCalls.deny')}</option>
@@ -849,8 +857,8 @@ const MODAL_STYLE_CSS = `
 /* The native popup list is painted from the select's background; without an
    explicit colour it falls back to white in the dark theme. */
 [data-mcp-apps-connector-modal] select option {
-  background-color: var(--dsw-alias-bg-elevated, Canvas);
-  color: var(--dsw-alias-label-primary, CanvasText);
+  background-color: var(--mcp-apps-popup-bg, var(--dsw-alias-bg-elevated, Canvas));
+  color: var(--mcp-apps-popup-fg, var(--dsw-alias-label-primary, CanvasText));
 }
 `
 
