@@ -2,6 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import {
   ElicitRequestSchema,
   ElicitationCompleteNotificationSchema,
+  ResourceListChangedNotificationSchema,
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js'
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge'
@@ -502,6 +503,16 @@ export class ServerPool {
       }
     })
 
+    // Resources drive the `read_resource` tool; re-list them when the server says
+    // its resource set changed, without waiting for the next tools/list_changed.
+    client.setNotificationHandler(ResourceListChangedNotificationSchema, async () => {
+      try {
+        await this.refreshResources(serverName, client)
+      } catch (err) {
+        console.error(`mcp-apps: failed to re-sync resources for server "${serverName}":`, err)
+      }
+    })
+
     await this.refreshTools(serverName, client)
     this.lastErrors.delete(serverName)
   }
@@ -597,10 +608,16 @@ export class ServerPool {
     const serverConfig = this.config.servers[serverName]
     this.toolManager.syncServerTools(serverName, client, toolsResult.tools, serverConfig)
 
-    // Resources are how many servers hand the model its usage rules ("read
-    // resources/read <uri> before calling this tool"); DSH itself has no resource
-    // channel, so expose them as a per-server `read_resource` tool. Servers that
-    // do not implement resources/list answer -32601 and simply get no tool.
+    await this.refreshResources(serverName, client)
+  }
+
+  /**
+   * Resources are how many servers hand the model its usage rules ("read
+   * resources/read <uri> before calling this tool"); DSH itself has no resource
+   * channel, so they are exposed as a per-server `read_resource` tool. Servers
+   * that do not implement resources/list answer -32601 and simply get no tool.
+   */
+  private async refreshResources(serverName: string, client: Client): Promise<void> {
     let resources: ResourceSummary[] = []
     try {
       const resourcesResult = await client.listResources()
