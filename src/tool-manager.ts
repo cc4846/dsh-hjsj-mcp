@@ -46,6 +46,18 @@ export interface ToolsService {
   register(definition: unknown): () => void
 }
 
+/**
+ * One resource template as advertised by `resources/templates/list`. Templates
+ * carry variables (for example `hrms://officer/{employeeNo}`) the model has to
+ * fill in before the URI can be read.
+ */
+export interface ResourceTemplateSummary {
+  uriTemplate: string
+  name?: string
+  description?: string
+  mimeType?: string
+}
+
 /** One resource as advertised by a server's `resources/list`, with `ui://` filtered out. */
 export interface ResourceSummary {
   uri: string
@@ -81,6 +93,8 @@ export class ServerToolManager {
 
   /** Non-ui resources advertised by each server, backing the generic MCP resource tools. */
   private resourcesByServer = new Map<string, ResourceSummary[]>()
+  /** Resource templates advertised by each server, listed next to concrete resources. */
+  private resourceTemplatesByServer = new Map<string, ResourceTemplateSummary[]>()
   /** Client handle per server so `read_mcp_resource` can call resources/read. */
   private resourceClients = new Map<string, Client>()
   /** Disposers of the two generic resource tools, installed on first resource sync. */
@@ -335,15 +349,27 @@ export class ServerToolManager {
    * instead of one `read_resource` tool per server:
    * `list_mcp_resources({ server? })` and `read_mcp_resource({ server, uri })`.
    */
-  syncServerResources(serverName: string, client: Client, resources: ResourceSummary[]): void {
+  syncServerResources(
+    serverName: string,
+    client: Client,
+    resources: ResourceSummary[],
+    templates: ResourceTemplateSummary[] = []
+  ): void {
     const usable = resources.filter(
       resource =>
         typeof resource.uri === 'string' &&
         resource.uri.length > 0 &&
         !resource.uri.startsWith('ui://')
     )
-    if (usable.length === 0) {
+    const usableTemplates = templates.filter(
+      template =>
+        typeof template.uriTemplate === 'string' &&
+        template.uriTemplate.length > 0 &&
+        !template.uriTemplate.startsWith('ui://')
+    )
+    if (usable.length === 0 && usableTemplates.length === 0) {
       this.resourcesByServer.delete(serverName)
+      this.resourceTemplatesByServer.delete(serverName)
       this.resourceClients.delete(serverName)
       if (this.resourcesByServer.size === 0) {
         this.disposeResourceTools()
@@ -351,6 +377,7 @@ export class ServerToolManager {
       return
     }
     this.resourcesByServer.set(serverName, usable)
+    this.resourceTemplatesByServer.set(serverName, usableTemplates)
     this.resourceClients.set(serverName, client)
     this.installResourceTools()
   }
@@ -415,6 +442,15 @@ export class ServerToolManager {
           if (entries.length > 50) {
             blocks.push(`  - (${entries.length - 50} more resources not listed; pass the exact URI you saw)`)
           }
+          const templates = this.resourceTemplatesByServer.get(name) ?? []
+          if (templates.length > 0) {
+            blocks.push(`- ${name} templates (${templates.length}; fill the variables, then read the URI)`)
+            for (const template of templates.slice(0, 30)) {
+              const description = (template.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
+              const details = [template.name, description].filter(Boolean).join(' - ')
+              blocks.push(`  - ${template.uriTemplate}${details ? ` - ${details}` : ''}`)
+            }
+          }
         }
         return { content: [{ type: 'text', text: blocks.join('\n') || 'No MCP resources available.' }] }
       },
@@ -457,7 +493,7 @@ export class ServerToolManager {
         if (!serverName || !uri) {
           throw new Error('read_mcp_resource requires a "server" and a "uri" string.')
         }
-        if (!this.resourcesByServer.has(serverName)) {
+        if (!this.resourcesByServer.has(serverName) && !this.resourceTemplatesByServer.has(serverName)) {
           throw new Error(`Unknown MCP server "${serverName}". Servers with resources: ${servers().join(', ') || '(none)'}`)
         }
         const client = this.resourceClients.get(serverName)
@@ -509,6 +545,24 @@ export class ServerToolManager {
           !resource.uri.startsWith('ui://')
       )
       this.resourcesByServer.set(serverName, usable)
+      // Templates are optional even when resources are supported; a failure
+      // here must not discard the concrete resources we just read.
+      try {
+        const templates = await client.listResourceTemplates()
+        this.resourceTemplatesByServer.set(
+          serverName,
+          (templates.resourceTemplates ?? [])
+            .filter(template => typeof template.uriTemplate === 'string' && !template.uriTemplate.startsWith('ui://'))
+            .map(template => ({
+              uriTemplate: template.uriTemplate,
+              name: template.name,
+              description: template.description,
+              mimeType: template.mimeType,
+            }))
+        )
+      } catch {
+        this.resourceTemplatesByServer.delete(serverName)
+      }
       return usable
     } catch {
       return null
@@ -536,6 +590,7 @@ export class ServerToolManager {
     }
     this.sessionStore.evictServer?.(serverName)
     this.resourcesByServer.delete(serverName)
+    this.resourceTemplatesByServer.delete(serverName)
     this.resourceClients.delete(serverName)
     if (this.resourcesByServer.size === 0) {
       this.disposeResourceTools()
@@ -571,6 +626,7 @@ export class ServerToolManager {
     }
     this.disposeResourceTools()
     this.resourcesByServer.clear()
+    this.resourceTemplatesByServer.clear()
     this.resourceClients.clear()
     this.uiTools.clear()
     this.fingerprints.clear()

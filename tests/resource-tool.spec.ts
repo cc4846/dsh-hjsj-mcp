@@ -138,6 +138,28 @@ describe('ServerToolManager resource tools', () => {
     expect(text).toContain('hrms://officer/appointment-form/query-rules')
   })
 
+  it('lists resource templates separately from concrete resources', async () => {
+    const { manager, byName } = createManager()
+    manager.syncServerResources('hcm', { readResource: vi.fn() } as any, [RESOURCES[0]], [
+      { uriTemplate: 'hrms://officer/{employeeNo}/profile', name: '员工档案', description: '按工号读取' },
+    ])
+
+    const text = (await byName('list_mcp_resources').execute({})).content[0].text as string
+    expect(text).toContain('hrms://officer/{employeeNo}/profile')
+    expect(text).toContain('templates')
+  })
+
+  it('keeps a server that only publishes templates', async () => {
+    const { manager, registered, byName } = createManager()
+    manager.syncServerResources('hcm', { readResource: vi.fn() } as any, [], [
+      { uriTemplate: 'hrms://officer/{employeeNo}/profile' },
+    ])
+
+    expect(registered).toHaveLength(2)
+    const text = (await byName('list_mcp_resources').execute({})).content[0].text as string
+    expect(text).toContain('hrms://officer/{employeeNo}/profile')
+  })
+
   it('does not re-register when a sync repeats the same catalog', () => {
     const { manager, registered } = createManager()
     const client = { readResource: vi.fn() } as any

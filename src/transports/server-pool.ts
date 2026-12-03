@@ -28,7 +28,7 @@ import {
   type RemoteServerConfig,
   type ServerConfig,
 } from '../config'
-import type { ResourceSummary, ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
+import type { ResourceSummary, ResourceTemplateSummary, ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
 import type { AppSessionStore } from '../session-store'
 import type { TaskStore } from '../task-store'
 import {
@@ -619,11 +619,12 @@ export class ServerPool {
    */
   private async refreshResources(serverName: string, client: Client): Promise<void> {
     let resources: ResourceSummary[] = []
+    let templates: ResourceTemplateSummary[] = []
     try {
       // Resources are an optional capability: never call resources/list on a
       // server that did not declare it (HCM, for one, only declares tools).
       if (!client.getServerCapabilities()?.resources) {
-        this.toolManager.syncServerResources(serverName, client, [])
+        this.toolManager.syncServerResources(serverName, client, [], [])
         return
       }
       const resourcesResult = await client.listResources()
@@ -633,13 +634,26 @@ export class ServerPool {
         description: resource.description,
         mimeType: resource.mimeType,
       }))
+      try {
+        const templatesResult = await client.listResourceTemplates()
+        templates = (templatesResult.resourceTemplates ?? []).map(template => ({
+          uriTemplate: template.uriTemplate,
+          name: template.name,
+          description: template.description,
+          mimeType: template.mimeType,
+        }))
+      } catch {
+        // Templates are optional even for servers that publish resources.
+        templates = []
+      }
     } catch {
       resources = []
+      templates = []
     }
     if (this.lifecycleController.signal.aborted) return
     if (this.servers.get(serverName)?.client !== client) return
     // Optional call keeps older/hand-rolled tool managers (and their stubs) working.
-    this.toolManager.syncServerResources?.(serverName, client, resources)
+    this.toolManager.syncServerResources?.(serverName, client, resources, templates)
   }
 
   getUiToolsSnapshot(): UiToolDescriptor[] {
