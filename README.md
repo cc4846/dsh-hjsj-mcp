@@ -13,6 +13,7 @@ Compared with upstream, this fork adds three things the HCM (华建数智) MCP s
 
 - **`ui/open-link` support**: apps may ask the host to open a validated `http(s)` link in a new tab; the host advertises `openLinks` and answers `{ isError: true }` when the URL is rejected or `window.open` fails.
 - **Loopback `http`/`ws` in app CSP**: a local Vite dev server (`http://127.0.0.1:5173`) can be embedded; plaintext origins are allowed only on loopback hosts.
+- **Three-language UI (English / 简体中文 / 繁體中文)**: follows the host language setting and updates without a reload.
 - **Request headers on OAuth requests**: a server that requires a static header (tenant id, app id, gateway token) now keeps that header through discovery, DCR, authorize and token exchange — optionally forwarded to a cross-origin authorization server via `oauth.forwardHeaders`.
 
 ![Rendered MCP App in DSH web chat](docs/screenshots/hero-mcp-app.png)
@@ -31,6 +32,7 @@ Compared with upstream, this fork adds three things the HCM (华建数智) MCP s
 - **MCP Elicitation (`form` + `url`)**: Supports [MCP Elicitation (`2025-11-25`)](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) prompts in a host-wide overlay (`shell.overlay`) plus automatic single retry on `-32042` (`UrlElicitationRequired`).
 - **Opt-in MCP Tasks**: Supports [MCP Tasks (`2025-11-25`)](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks) (`enableTasks: true`) with live status and a per-task **Cancel** action.
 - **Native OAuth**: Browser PKCE + DCR ([MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)) and machine-to-machine [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) (`io.modelcontextprotocol/oauth-client-credentials`, `client_secret_basic`). Configured `headers` are sent on OAuth requests to the server's own origin; set `oauth.forwardHeaders: true` to also send them to a cross-origin authorization server.
+- **Localized UI (English, 简体中文, 繁體中文)**: all bundle copy goes through a typed dictionary; the UI follows the host's active language and re-renders on change. Traditional Chinese is registered with the host language list, so it can be picked in Settings → General → Language.
 - **Headless-safe**: Registers host-side MCP tools on `tui`/`headless` profiles too (no hard `webServer` requirement).
 
 ## Comparison

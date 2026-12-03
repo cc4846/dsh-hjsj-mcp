@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { highlightMatch, type ToolSummary } from './McpAppsStatusSection'
+import { useTranslate } from './i18n'
 
 export interface ToolNamespaceItem {
   tool: ToolSummary
@@ -118,6 +119,7 @@ export function groupToolsByNamespace(tools: readonly ToolSummary[]): ToolNamesp
 }
 
 export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
+  const t = useTranslate()
   const baseId = useId()
   const [filterText, setFilterText] = useState('')
   const [category, setCategory] = useState<ToolCategoryFilter>('all')
@@ -139,8 +141,8 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
   }, [])
 
   const totalCount = tools.length
-  const uiCount = useMemo(() => tools.filter(t => t.hasUi).length, [tools])
-  const appOnlyCount = useMemo(() => tools.filter(t => t.visibility === 'app').length, [tools])
+  const uiCount = useMemo(() => tools.filter(tool => tool.hasUi).length, [tools])
+  const appOnlyCount = useMemo(() => tools.filter(tool => tool.visibility === 'app').length, [tools])
 
   const effectiveCategory: ToolCategoryFilter =
     (category === 'ui' && uiCount === 0) || (category === 'app' && appOnlyCount === 0)
@@ -181,7 +183,7 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
   if (totalCount === 0) {
     return (
       <div data-mcp-apps-tools-drawer={serverName}>
-        <div style={EMPTY_STYLE}>No tools exposed by this server.</div>
+        <div style={EMPTY_STYLE}>{t('tools.empty')}</div>
       </div>
     )
   }
@@ -229,9 +231,9 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
   }
 
   const statusAnnouncement = copiedTool
-    ? `${copiedTool} copied to clipboard`
+    ? t('tools.copiedAnnouncement', { name: copiedTool })
     : isFiltered
-      ? `Showing ${filteredCount} of ${totalCount} tools`
+      ? t('tools.showingAnnouncement', { shown: filteredCount, total: totalCount })
       : ''
 
   return (
@@ -258,7 +260,7 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
             type="text"
             value={filterText}
             onChange={e => setFilterText(e.target.value)}
-            placeholder="Filter tools…"
+            placeholder={t('tools.filter.placeholder')}
             aria-label={`Filter tools for ${serverName}`}
             className="mcpToolsControl"
             style={{ ...FILTER_INPUT_STYLE, paddingRight: filterText ? 24 : 8 }}
@@ -270,7 +272,7 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
                 setFilterText('')
                 searchInputRef.current?.focus()
               }}
-              aria-label="Clear tool filter"
+              aria-label={t('tools.filter.clear')}
               className="mcpToolsControl"
               style={CLEAR_BTN_STYLE}
             >
@@ -280,7 +282,7 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
         </div>
 
         {uiCount > 0 || appOnlyCount > 0 ? (
-          <div style={PILL_GROUP_STYLE} role="group" aria-label="Filter tools by type">
+          <div style={PILL_GROUP_STYLE} role="group" aria-label={t('tools.filter.group')}>
             <button
               type="button"
               aria-pressed={effectiveCategory === 'all'}
@@ -288,7 +290,7 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
               className="mcpToolsControl"
               style={effectiveCategory === 'all' ? PILL_BTN_ACTIVE_STYLE : PILL_BTN_STYLE}
             >
-              All ({totalCount})
+              {t('connectors.filter.all')} ({totalCount})
             </button>
             {uiCount > 0 ? (
               <button
@@ -309,7 +311,7 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
                 className="mcpToolsControl"
                 style={effectiveCategory === 'app' ? PILL_BTN_ACTIVE_STYLE : PILL_BTN_STYLE}
               >
-                App-only ({appOnlyCount})
+                {t('tools.filter.app')} ({appOnlyCount})
               </button>
             ) : null}
           </div>
@@ -318,7 +320,7 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
           {isFiltered ? (
             <span style={COUNTER_STYLE} data-mcp-apps-tools-counter>
-              Showing {filteredCount} of {totalCount}
+              {t('tools.showing', { shown: filteredCount, total: totalCount })}
             </span>
           ) : null}
           {visibleGroups.length > 1 && !isSearching ? (
@@ -328,14 +330,14 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
               className="mcpToolsControl"
               style={COLLAPSE_ALL_BTN_STYLE}
             >
-              {allVisibleCollapsed ? 'Expand all' : 'Collapse all'}
+              {allVisibleCollapsed ? t('tools.expandAll') : t('tools.collapseAll')}
             </button>
           ) : null}
         </div>
       </div>
 
       {visibleGroups.length === 0 ? (
-        <div style={EMPTY_STYLE}>No matching tools.</div>
+        <div style={EMPTY_STYLE}>{t('tools.emptyFiltered')}</div>
       ) : (
         <div style={SCROLL_CONTAINER_STYLE} data-mcp-apps-tools-scroll>
           {visibleGroups.map((group, idx) => {
@@ -371,7 +373,9 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
                       strokeLinejoin="round"
                     />
                   </svg>
-                  <span style={{ fontWeight: 600, fontSize: 12 }}>{group.namespace}</span>
+                  <span style={{ fontWeight: 600, fontSize: 12 }}>
+                    {group.isGeneral ? t('tools.namespace.general') : group.namespace}
+                  </span>
                   <span style={GROUP_COUNT_PILL_STYLE}>{group.items.length}</span>
                   {group.uiCount > 0 ? (
                     <span style={GROUP_UI_COUNT_STYLE}>{group.uiCount} UI</span>
@@ -393,7 +397,7 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
                           key={tool.publicName}
                           type="button"
                           onClick={() => { void handleCopy(tool.rawName) }}
-                          title={`${tool.rawName} — click to copy`}
+                          title={t('tools.copy', { name: tool.rawName })}
                           className="mcpToolsCard"
                           style={TOOL_CARD_STYLE}
                           data-mcp-apps-tool-card={tool.rawName}
@@ -404,12 +408,12 @@ export function ToolsDrawer({ serverName, tools }: ToolsDrawerProps) {
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flex: '0 0 auto' }}>
                             {isCopied ? (
                               <span style={COPIED_PILL_STYLE} data-mcp-apps-copied>
-                                Copied
+                                {t('tools.copied')}
                               </span>
                             ) : (
                               <>
                                 {tool.visibility === 'app' ? (
-                                  <span style={APP_PILL_STYLE}>App</span>
+                                  <span style={APP_PILL_STYLE}>{t('tools.appPill')}</span>
                                 ) : null}
                                 {tool.hasUi ? (
                                   <span style={UI_PILL_STYLE}>UI</span>

@@ -4,6 +4,7 @@ import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { AppBridge, buildAllowAttribute } from '@modelcontextprotocol/ext-apps/app-bridge'
 import { withContentSecurityPolicy } from './csp'
 import { openExternalUrl, toSafeExternalUrl } from './open-link'
+import { useTranslate } from './i18n'
 
 export type ClientConnectionRpc = Pick<ConnectionHandle, 'rpc'>
 
@@ -241,6 +242,7 @@ export function createBridgeLifecycle(options: BridgeLifecycleOptions): BridgeLi
 }
 
 export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps) {
+  const t = useTranslate()
   const [localExpanded, setLocalExpanded] = useState(true)
   const isExpanded = localExpanded
 
@@ -346,7 +348,7 @@ export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps)
       const windowMs = 1000
       const maxEvents = 10
 
-      resizeTimestampsRef.current = resizeTimestampsRef.current.filter(t => now - t < windowMs)
+      resizeTimestampsRef.current = resizeTimestampsRef.current.filter(timestamp => now - timestamp < windowMs)
       const clamped = Math.max(160, Math.min(Math.round(params.height), 1200))
       pendingHeightRef.current = clamped
 
@@ -437,7 +439,7 @@ export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps)
     setNavCount(c => {
       const next = c + 1
       if (next > 1) {
-        setError('Navigation within MCP App iframe is disabled')
+        setError(t('view.navigationDisabled'))
         bridgeRef.current?.teardownResource({}).catch(() => void 0)
       }
       return next
@@ -602,7 +604,7 @@ export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps)
   if (!call) {
     return (
       <div style={CARD_STYLE} data-mcp-app-tool={tool.rawName}>
-        Waiting for MCP App result…
+        {t('view.waitingResult')}
       </div>
     )
   }
@@ -618,7 +620,7 @@ export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps)
   if (!resource) {
     return (
       <div style={CARD_STYLE} data-mcp-app-tool={tool.rawName}>
-        Loading MCP App…
+        {t('view.loadingApp')}
       </div>
     )
   }
@@ -637,7 +639,7 @@ export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps)
           userSelect: 'none',
         }}
         onClick={toggleExpanded}
-        title="Click to expand or collapse MCP App"
+        title={t('view.expand')}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span>{tool.rawName}</span>
@@ -655,7 +657,7 @@ export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps)
           </span>
         </div>
         <span style={{ fontSize: 11, opacity: 0.6 }}>
-          {isExpanded ? 'Collapse ▲' : 'Expand ▼'}
+          {isExpanded ? t('view.collapse') : t('view.expandLabel')}
         </span>
       </div>
       <div

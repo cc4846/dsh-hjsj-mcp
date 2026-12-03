@@ -6,8 +6,9 @@ import { McpAppToolView, type UiToolInfo } from './McpAppToolView'
 import { ConnectorsPage } from './ConnectorsPage'
 import { ElicitationOverlay } from './ElicitationOverlay'
 import { PLUGIN_PACKAGE_NAME } from '../constants'
+import { connectHostLocale, translate } from './i18n'
 
-export const inject = ['connection', 'slots']
+export const inject = ['connection', 'slots', 'locale']
 
 /**
  * npm package name, as `plugins.bundle.config` keys bundles by npm package name
@@ -25,9 +26,17 @@ interface ClientSlots {
   ) => () => void
 }
 
+type HostLocale = {
+  addLanguage?: (language: { id: string; label: string; fallback?: string }) => () => void
+  getLocale?: () => { active: string }
+  on?: (event: string, listener: () => void) => () => void
+}
+
 type ClientContext = Pick<Context, 'effect'> & {
   connection: ConnectionHandle
   slots: ClientSlots
+  /** Host locale service; absent on hosts that do not provide i18n. */
+  locale?: HostLocale
   /** Host-pushed event bus, used to refresh the status section promptly. */
   on?: (event: string, listener: (...args: unknown[]) => void) => () => void
 }
@@ -41,6 +50,9 @@ const DISCOVERY_INTERVAL_MS = 5_000
 
 export function apply(ctx: ClientContext) {
   const connection = ctx.connection
+  if (ctx.locale) {
+    ctx.effect(() => connectHostLocale(ctx.locale!), 'mcp-apps: locale')
+  }
   const registeredViews = new Map<string, RegisteredView>()
   let active = true
   let inFlight = false
@@ -135,7 +147,7 @@ export function apply(ctx: ClientContext) {
   // Top-level MCP Servers management tab (`plugins.tab`).
   ctx.effect(() => {
     return ctx.slots.inject('plugins.tab', () => {
-      return ctx.slots.register({ name: 'plugins.tab', id: 'mcp-apps-servers', label: 'MCP Servers', order: 50 }, () => (
+      return ctx.slots.register({ name: 'plugins.tab', id: 'mcp-apps-servers', label: translate('app.tab'), order: 50 }, () => (
         <ConnectorsPage connection={connection} on={ctx.on} showPluginAttribution />
       ))
     })

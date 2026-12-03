@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientConnectionRpc } from './McpAppToolView'
+import { useTranslate } from './i18n'
 
 export type ToolVisibility = 'model' | 'app' | 'both'
 
@@ -220,6 +221,7 @@ const STYLE_CSS = `
  * carries a tool's `description` or `inputSchema` either.
  */
 export function McpAppsStatusSection({ connection, on }: McpAppsStatusSectionProps) {
+  const t = useTranslate()
   const [servers, setServers] = useState<ServerStatus[] | null>(null)
   const [tasks, setTasks] = useState<ActiveTask[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -304,7 +306,7 @@ export function McpAppsStatusSection({ connection, on }: McpAppsStatusSectionPro
     return (
       <div style={SECTION_STYLE} aria-busy="true" aria-live="polite">
         <style>{STYLE_CSS}</style>
-        <span style={VISUALLY_HIDDEN_STYLE}>Loading MCP server status…</span>
+        <span style={VISUALLY_HIDDEN_STYLE}>{t('status.loading')}</span>
         <SkeletonRow />
         <SkeletonRow />
       </div>
@@ -312,7 +314,7 @@ export function McpAppsStatusSection({ connection, on }: McpAppsStatusSectionPro
   }
 
   if (servers.length === 0) {
-    return <div style={SECTION_STYLE}>No MCP servers configured.</div>
+    return <div style={SECTION_STYLE}>{t('status.empty')}</div>
   }
 
   return (
@@ -363,6 +365,7 @@ export function highlightMatch(text: string, needle: string): React.ReactNode {
 }
 
 function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle }: { server: ServerStatus; tasks: ActiveTask[]; connection: ClientConnectionRpc; onRefresh: () => void; isExpanded: boolean; onToggle: () => void }) {
+  const t = useTranslate()
   const [filter, setFilter] = useState('')
   const [authError, setAuthError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
@@ -382,7 +385,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
       }
       const value = res.value as { authorizeUrl?: unknown } | null
       if (!value || typeof value.authorizeUrl !== 'string') {
-        setAuthError('Host returned an invalid authorize response')
+        setAuthError(t('connectors.invalidAuthorize'))
         return
       }
       window.open(value.authorizeUrl, '_blank', 'popup')
@@ -461,7 +464,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
     const matches = (tool: ToolSummary) => normalizedFilter === '' || tool.rawName.toLowerCase().includes(normalizedFilter)
     return VISIBILITY_GROUPS.map(group => ({
       ...group,
-      tools: tools.filter(t => t.visibility === group.key && matches(t)),
+      tools: tools.filter(tool => tool.visibility === group.key && matches(tool)),
     })).filter(group => group.tools.length > 0)
   }, [server.tools, filter])
 
@@ -486,28 +489,29 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
         onClick={onToggle}
         onKeyDown={handleKeyDown}
         aria-expanded={isExpanded}
-        title="Click to expand or collapse tool list"
+        title={t('status.expandTools')}
       >
         <ConnectionPill connected={server.connected} />
         <span style={{ fontWeight: 600 }}>{server.name}</span>
         <span style={TRANSPORT_CHIP_STYLE}>{server.transport}</span>
         <span style={MUTED_TEXT_STYLE}>
-          {server.toolCount} tools ({server.uiToolCount} UI)
+          {t(server.toolCount === 1 ? 'connectors.toolCount.one' : 'connectors.toolCount.other', { count: server.toolCount })}
+          {t('connectors.uiToolCount', { count: server.uiToolCount })}
         </span>
         {tasks.length > 0 ? (
           <span style={TASK_BADGE_STYLE} data-mcp-apps-task-count={tasks.length}>
-            {tasks.length} running
+            {t('connectors.row.running', { count: tasks.length })}
           </span>
         ) : null}
         {server.oauth && server.oauth.state !== 'authenticated' ? (
           <>
-            <span style={OAUTH_BADGE_STYLE}>Requires Auth</span>
+            <span style={OAUTH_BADGE_STYLE}>{t('status.requiresAuth')}</span>
             {/* A `<span role="button">`, not a real nested `<button>`, since this
                 already sits inside the row's own toggle `<button>` and HTML
                 forbids nesting interactive elements. Machine-to-machine
                 servers have no browser sign-in, so they get a badge instead. */}
             {server.oauth.grantType === 'client_credentials' ? (
-              <span style={M2M_BADGE_STYLE} title="Authenticates with the OAuth client_credentials grant; no browser sign-in">
+              <span style={M2M_BADGE_STYLE} title={t('status.m2mUnauthed')}>
                 client_credentials
               </span>
             ) : (
@@ -525,7 +529,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
                 }}
                 style={{ ...CONNECT_BUTTON_STYLE, opacity: connecting ? 0.6 : 1, cursor: connecting ? 'default' : 'pointer' }}
               >
-                {connecting ? 'Connecting…' : 'Connect Account'}
+                {connecting ? t('connectors.connecting') : t('status.connectAccount')}
               </span>
             )}
           </>
@@ -533,7 +537,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
         {server.oauth && server.oauth.state === 'authenticated' ? (
           <>
             {server.oauth.grantType === 'client_credentials' ? (
-              <span style={M2M_BADGE_STYLE} title="Authenticated with the OAuth client_credentials grant">
+              <span style={M2M_BADGE_STYLE} title={t('status.m2mAuthed')}>
                 client_credentials
               </span>
             ) : null}
@@ -550,9 +554,9 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
                 }
               }}
               style={{ ...DISCONNECT_BUTTON_STYLE, opacity: disconnecting ? 0.6 : 1, cursor: disconnecting ? 'default' : 'pointer' }}
-              title={`Disconnect ${server.name}`}
+              title={`${t('connectors.disconnect')} ${server.name}`}
             >
-              {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+              {disconnecting ? t('connectors.disconnecting') : t('connectors.disconnect')}
             </span>
           </>
         ) : null}
@@ -570,9 +574,9 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
               }
             }}
             style={{ ...RETRY_BUTTON_STYLE, opacity: retrying ? 0.6 : 1, cursor: retrying ? 'default' : 'pointer' }}
-            title={`Retry connecting to ${server.name}`}
+            title={t('status.retryServer', { name: server.name })}
           >
-            {retrying ? 'Retrying…' : 'Retry'}
+            {retrying ? t('status.retrying') : t('status.retry')}
           </span>
         ) : null}
         {authError ? (
@@ -591,7 +595,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
         <div style={DETAIL_STYLE} data-mcp-apps-status-detail={server.name}>
           {tasks.length > 0 ? (
             <div style={{ marginBottom: 8 }} data-mcp-apps-status-tasks={server.name}>
-              <div style={GROUP_HEADER_STYLE}>Active tasks ({tasks.length})</div>
+              <div style={GROUP_HEADER_STYLE}>{t('connectors.activeTasks', { count: tasks.length })}</div>
               {tasks.map(task => {
                 const isCancelling = cancellingTasks.has(task.taskId)
                 const canCancel = task.cancellable && !isCancelling
@@ -619,9 +623,9 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
                       opacity: task.cancellable ? (isCancelling ? 0.6 : 1) : 0.4,
                       cursor: canCancel ? 'pointer' : 'default',
                     }}
-                    title={task.cancellable ? `Cancel ${task.rawToolName}` : 'This task has already finished'}
+                    title={task.cancellable ? t('status.cancelTask', { name: task.rawToolName }) : t('status.taskFinished')}
                   >
-                    {isCancelling ? 'Cancelling…' : 'Cancel'}
+                    {isCancelling ? t('connectors.cancelling') : t('connectors.cancel')}
                   </span>
                 </div>
                 )
@@ -632,18 +636,18 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
             type="text"
             value={filter}
             onChange={e => setFilter(e.target.value)}
-            placeholder="Filter tools…"
+            placeholder={t('tools.filter.placeholder')}
             style={FILTER_INPUT_STYLE}
             className="mcpAppsStatusFilterInput"
             aria-label={`Filter tools for ${server.name}`}
           />
           {groups.length === 0 ? (
-            <div style={{ fontSize: 11, ...MUTED_TEXT_STYLE, padding: '4px 0' }}>No matching tools.</div>
+            <div style={{ fontSize: 11, ...MUTED_TEXT_STYLE, padding: '4px 0' }}>{t('tools.emptyFiltered')}</div>
           ) : (
             groups.map(group => (
               <div key={group.key} style={{ marginTop: 6 }}>
                 <div style={GROUP_HEADER_STYLE}>
-                  {group.label} ({group.tools.length})
+                  {t(group.key === 'model' ? 'tools.filter.model' : group.key === 'app' ? 'tools.filter.app' : 'tools.filter.both')} ({group.tools.length})
                 </div>
                 <div style={CHIP_ROW_STYLE}>
                   {group.tools.map(tool => (
@@ -663,13 +667,14 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
 }
 
 function ConnectionPill({ connected }: { connected: boolean }) {
+  const t = useTranslate()
   const color = connected
     ? 'var(--dsw-alias-state-success-primary, #059669)'
     : 'var(--dsw-alias-state-error-primary, #b42318)'
   return (
     <span style={{ ...PILL_STYLE, color }}>
       <span aria-hidden style={{ ...DOT_STYLE, background: color }} />
-      {connected ? 'Connected' : 'Disconnected'}
+      {connected ? t('status.connected') : t('status.disconnected')}
     </span>
   )
 }

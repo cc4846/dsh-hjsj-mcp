@@ -14,6 +14,7 @@ import {
 } from './AddConnectorModal'
 import { ToolsDrawer } from './ToolsDrawer'
 import { useSurfaceColors } from './surface'
+import { useTranslate, type Translate } from './i18n'
 import { PLUGIN_PACKAGE_NAME } from '../constants'
 
 export interface ConnectorsPageProps {
@@ -55,15 +56,15 @@ function needsAttention(server: ServerStatus): boolean {
   return false
 }
 
-function authorizationLabel(server: ServerStatus): string {
-  if (server.authKind === 'oauth') return 'OAuth'
-  if (server.authKind === 'm2m') return 'M2M'
-  if (server.authKind === 'header') return 'Header'
-  if (server.authKind === 'none') return '—'
+function authorizationLabel(server: ServerStatus, t: Translate): string {
+  if (server.authKind === 'oauth') return t('connectors.auth.oauth')
+  if (server.authKind === 'm2m') return t('connectors.auth.m2m')
+  if (server.authKind === 'header') return t('connectors.auth.header')
+  if (server.authKind === 'none') return t('connectors.auth.none')
   if (server.oauth) {
-    return server.oauth.grantType === 'client_credentials' ? 'M2M' : 'OAuth'
+    return server.oauth.grantType === 'client_credentials' ? t('connectors.auth.m2m') : t('connectors.auth.oauth')
   }
-  return '—'
+  return t('connectors.auth.none')
 }
 
 function parseMaskedConfigs(value: unknown): Record<string, MaskedUiServerConfig> {
@@ -80,6 +81,7 @@ function parseMaskedConfigs(value: unknown): Record<string, MaskedUiServerConfig
 }
 
 export function ConnectorsPage({ connection, on, showPluginAttribution }: ConnectorsPageProps) {
+  const t = useTranslate()
   const [servers, setServers] = useState<ServerStatus[] | null>(null)
   const [uiConfigs, setUiConfigs] = useState<Record<string, MaskedUiServerConfig>>({})
   const [tasks, setTasks] = useState<ActiveTask[]>([])
@@ -229,7 +231,7 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
   }
 
   return (
-    <div style={PAGE_STYLE} data-mcp-apps-connectors aria-label="MCP Servers">
+    <div style={PAGE_STYLE} data-mcp-apps-connectors aria-label={t('connectors.pageLabel')}>
       <style>{CONNECTORS_STYLE_CSS}</style>
       <div style={TOOLBAR_STYLE}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 220px', minWidth: 180, flexWrap: 'wrap' }}>
@@ -249,25 +251,25 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
               type="search"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search MCP servers…"
-              aria-label="Search MCP servers"
+              placeholder={t('connectors.search.placeholder')}
+              aria-label={t('connectors.search.label')}
               className="mcpConnControl"
               style={SEARCH_INPUT_STYLE}
             />
           </div>
           {showPluginAttribution ? (
             <span style={ATTRIBUTION_BADGE_STYLE} data-mcp-apps-attribution>
-              Provided by {PLUGIN_PACKAGE_NAME}
+              {t('connectors.attribution', { name: PLUGIN_PACKAGE_NAME })}
             </span>
           ) : null}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div style={FILTER_GROUP_STYLE} role="group" aria-label="Filter by connection status">
+          <div style={FILTER_GROUP_STYLE} role="group" aria-label={t('connectors.filter.group')}>
             {([
-              { id: 'all', label: 'All' },
-              { id: 'connected', label: 'Connected' },
-              { id: 'attention', label: 'Needs attention' },
+              { id: 'all', label: t('connectors.filter.all') },
+              { id: 'connected', label: t('connectors.filter.connected') },
+              { id: 'attention', label: t('connectors.filter.attention') },
             ] as const).map(opt => {
               const active = statusFilter === opt.id
               return (
@@ -291,7 +293,7 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
             style={ADD_BTN_STYLE}
             data-mcp-apps-add-connector
           >
-            + Add
+            {t('connectors.add')}
           </button>
         </div>
       </div>
@@ -302,12 +304,12 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
 
       {!servers ? (
         <div style={TABLE_STYLE} aria-busy="true" aria-live="polite" data-mcp-apps-skeleton-table>
-          <span style={VISUALLY_HIDDEN_STYLE}>Loading MCP servers…</span>
+          <span style={VISUALLY_HIDDEN_STYLE}>{t('connectors.loading')}</span>
           <div style={TABLE_HEADER_STYLE} aria-hidden="true">
-            <div style={COL_HEADER_STYLE}>Connector</div>
-            <div style={COL_HEADER_STYLE}>Type</div>
-            <div style={COL_HEADER_STYLE}>Authorization</div>
-            <div style={{ ...COL_HEADER_STYLE, textAlign: 'right' }}>Status</div>
+            <div style={COL_HEADER_STYLE}>{t('connectors.col.connector')}</div>
+            <div style={COL_HEADER_STYLE}>{t('connectors.col.type')}</div>
+            <div style={COL_HEADER_STYLE}>{t('connectors.col.authorization')}</div>
+            <div style={{ ...COL_HEADER_STYLE, textAlign: 'right' }}>{t('connectors.col.status')}</div>
           </div>
           {[0, 1, 2].map(idx => (
             <div key={idx} style={{ ...ROW_WRAPPER_STYLE, ...(idx === 2 ? { borderBottom: 'none' } : {}) }} data-mcp-apps-skeleton-row aria-hidden="true">
@@ -329,27 +331,27 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
         <div style={EMPTY_STATE_STYLE}>
           {servers.length === 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-              <span>No MCP servers configured yet.</span>
+              <span>{t('connectors.empty.none')}</span>
               <button
                 type="button"
                 onClick={() => setModalState({ mode: 'create' })}
                 className="mcpConnPrimary"
                 style={ADD_BTN_STYLE}
               >
-                + Add
+                {t('connectors.add')}
               </button>
             </div>
           ) : (
-            'No MCP servers match your search or filter.'
+            t('connectors.emptyFiltered')
           )}
         </div>
       ) : (
-        <div style={TABLE_STYLE} role="table" aria-label="MCP servers">
+        <div style={TABLE_STYLE} role="table" aria-label={t('connectors.tableLabel')}>
           <div style={TABLE_HEADER_STYLE} role="row">
-            <div role="columnheader" style={COL_HEADER_STYLE}>Connector</div>
-            <div role="columnheader" style={COL_HEADER_STYLE}>Type</div>
-            <div role="columnheader" style={COL_HEADER_STYLE}>Authorization</div>
-            <div role="columnheader" style={{ ...COL_HEADER_STYLE, textAlign: 'right' }}>Status</div>
+            <div role="columnheader" style={COL_HEADER_STYLE}>{t('connectors.col.connector')}</div>
+            <div role="columnheader" style={COL_HEADER_STYLE}>{t('connectors.col.type')}</div>
+            <div role="columnheader" style={COL_HEADER_STYLE}>{t('connectors.col.authorization')}</div>
+            <div role="columnheader" style={{ ...COL_HEADER_STYLE, textAlign: 'right' }}>{t('connectors.col.status')}</div>
           </div>
 
           {filteredServers.map(server => (
@@ -423,6 +425,7 @@ function DeleteConfirmDialog({
   onCancel: () => void
   onConfirm: () => void
 }) {
+  const t = useTranslate()
   const surface = useSurfaceColors()
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const previousFocusRef = useRef<HTMLElement | null>(
@@ -476,12 +479,12 @@ function DeleteConfirmDialog({
         style={{ ...DELETE_DIALOG_STYLE, ...surface }}
       >
         <h3 id="dsh-mcp-delete-title" style={{ margin: '0 0 8px 0', fontSize: 15, fontWeight: 600 }}>
-          Remove connector &ldquo;{targetName}&rdquo;?
+          {t('connectors.remove.title', { name: targetName })}
         </h3>
         <p style={{ margin: '0 0 14px 0', fontSize: 12, color: 'var(--dsw-alias-label-secondary, #4b5563)', lineHeight: 1.45 }}>
           {yamlDefined
-            ? 'This connector is also defined in cordis.patch.yml, so it cannot be removed here: deleting only the UI copy would bring it back as a YAML server on the next start. Delete its cordis.patch.yml entry, then remove it.'
-            : 'This will disconnect the server, remove its saved configuration, and clear any stored OAuth tokens.'}
+            ? t('connectors.remove.yamlBody')
+            : t('connectors.remove.body')}
         </p>
         {error ? (
           <div style={{ ...ERROR_BANNER_STYLE, marginBottom: 12 }} role="alert">{error}</div>
@@ -494,7 +497,7 @@ function DeleteConfirmDialog({
             className="mcpConnControl"
             style={SECONDARY_BTN_STYLE}
           >
-            Cancel
+            {t('connectors.cancel')}
           </button>
           <button
             type="button"
@@ -502,9 +505,9 @@ function DeleteConfirmDialog({
             disabled={deleting || yamlDefined}
             className="mcpConnPrimary"
             style={DANGER_BTN_STYLE}
-            title={yamlDefined ? 'Delete the cordis.patch.yml entry first' : undefined}
+            title={yamlDefined ? t('connectors.remove.yamlTitle') : undefined}
           >
-            {deleting ? 'Removing…' : 'Remove'}
+            {deleting ? t('connectors.removing') : t('connectors.remove')}
           </button>
         </div>
       </div>
@@ -537,6 +540,7 @@ function ConnectorRow({
   onRemove: () => void
   onRefresh: () => void
 }) {
+  const t = useTranslate()
   const surface = useSurfaceColors()
   const [actionError, setActionError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
@@ -618,7 +622,7 @@ function ConnectorRow({
       }
       const value = res.value as { authorizeUrl?: unknown } | null
       if (!value || typeof value.authorizeUrl !== 'string') {
-        setActionError('Host returned an invalid authorize response')
+        setActionError(t('connectors.invalidAuthorize'))
         return
       }
       window.open(value.authorizeUrl, '_blank', 'popup,noopener,noreferrer')
@@ -700,7 +704,7 @@ function ConnectorRow({
             aria-expanded={isExpanded}
             className="mcpConnRowBtn"
             style={CONNECTOR_TOGGLE_BTN_STYLE}
-            title={`Toggle tools for ${server.name}`}
+            title={t('connectors.row.toggleTools', { name: server.name })}
           >
             <span
               aria-hidden="true"
@@ -712,22 +716,22 @@ function ConnectorRow({
               {server.name}
             </span>
             {tasks.length > 0 ? (
-              <span style={TASK_COUNT_PILL_STYLE}>{tasks.length} running</span>
+              <span style={TASK_COUNT_PILL_STYLE}>{t('connectors.row.running', { count: tasks.length })}</span>
             ) : null}
           </button>
         </div>
 
         {/* Column 2: Type */}
         <div role="cell" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <span>{isRemote ? 'Web' : 'Local'}</span>
+          <span>{isRemote ? t('connectors.type.web') : t('connectors.type.local')}</span>
           <span style={isUiSource ? CUSTOM_PILL_STYLE : YAML_PILL_STYLE} title={importBlocker ?? undefined}>
-            {isUiSource ? 'Custom' : importBlocker ? 'YAML (advanced)' : 'YAML'}
+            {isUiSource ? t('connectors.type.custom') : importBlocker ? t('connectors.type.yamlAdvanced') : t('connectors.type.yaml')}
           </span>
         </div>
 
         {/* Column 3: Authorization */}
         <div role="cell" style={MUTED_CELL_STYLE}>
-          {authorizationLabel(server)}
+          {authorizationLabel(server, t)}
         </div>
 
         {/* Column 4: Status + Overflow menu */}
@@ -740,14 +744,14 @@ function ConnectorRow({
               className="mcpConnControl"
               style={CONNECT_ACTION_BTN_STYLE}
             >
-              {connecting ? 'Connecting…' : 'Connect'}
+              {connecting ? t('connectors.connecting') : t('connectors.connect')}
             </button>
           ) : server.connected ? (
             <span style={CONNECTED_STATUS_STYLE}>
               <span aria-hidden="true" style={{ color: 'var(--dsw-alias-state-success-primary, #059669)' }}>✓</span>
               <span style={MUTED_CELL_STYLE}>
-                {server.toolCount} {server.toolCount === 1 ? 'tool' : 'tools'}
-                {server.uiToolCount > 0 ? ` (${server.uiToolCount} UI)` : ''}
+                {t(server.toolCount === 1 ? 'connectors.toolCount.one' : 'connectors.toolCount.other', { count: server.toolCount })}
+                {server.uiToolCount > 0 ? t('connectors.uiToolCount', { count: server.uiToolCount }) : ''}
               </span>
             </span>
           ) : (
@@ -760,7 +764,7 @@ function ConnectorRow({
                 className="mcpConnPrimary"
                 style={RECONNECT_ACTION_BTN_STYLE}
               >
-                {retrying ? 'Reconnecting…' : 'Reconnect'}
+                {retrying ? t('connectors.reconnecting') : t('connectors.reconnect')}
               </button>
             </span>
           )}
@@ -771,7 +775,7 @@ function ConnectorRow({
             onClick={onToggleMenu}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            aria-label={`Actions for ${server.name}`}
+            aria-label={t('connectors.row.actions', { name: server.name })}
             className="mcpConnControl"
             style={OVERFLOW_BTN_STYLE}
             data-mcp-apps-menu-trigger={server.name}
@@ -799,7 +803,7 @@ function ConnectorRow({
                 className="mcpConnMenuItem"
                 style={MENU_ITEM_STYLE}
               >
-                {isExpanded ? 'Hide tools' : 'View tools'}
+                {isExpanded ? t('connectors.hideTools') : t('connectors.viewTools')}
               </button>
               {isUiSource ? (
                 <button
@@ -812,7 +816,7 @@ function ConnectorRow({
                   className="mcpConnMenuItem"
                   style={MENU_ITEM_STYLE}
                 >
-                  Edit
+                  {t('connectors.edit')}
                 </button>
               ) : null}
               {server.oauth?.state === 'authenticated' ? (
@@ -824,7 +828,7 @@ function ConnectorRow({
                   className="mcpConnMenuItem"
                   style={MENU_ITEM_STYLE}
                 >
-                  {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+                  {disconnecting ? t('connectors.disconnecting') : t('connectors.disconnect')}
                 </button>
               ) : null}
               {canImport ? (
@@ -838,7 +842,7 @@ function ConnectorRow({
                   className="mcpConnMenuItem"
                   style={MENU_ITEM_STYLE}
                 >
-                  Import to UI
+                  {t('connectors.import')}
                 </button>
               ) : null}
               {isUiSource && server.yamlDefined ? (
@@ -849,7 +853,7 @@ function ConnectorRow({
                   type="button"
                   role="menuitem"
                   aria-disabled="true"
-                  title="Defined in cordis.patch.yml — delete that entry before removing it here"
+                  title={t('connectors.removeBlockedTitle')}
                   onClick={() => {
                     menuTriggerRef.current?.focus()
                     onRemove()
@@ -858,7 +862,7 @@ function ConnectorRow({
                   style={{ ...MENU_ITEM_STYLE, opacity: 0.6 }}
                   data-mcp-apps-remove-blocked={server.name}
                 >
-                  Remove (YAML entry first)
+                  {t('connectors.removeBlocked')}
                 </button>
               ) : null}
               {isUiSource && !server.yamlDefined ? (
@@ -872,7 +876,7 @@ function ConnectorRow({
                   className="mcpConnMenuItem"
                   style={{ ...MENU_ITEM_STYLE, color: 'var(--dsw-alias-state-error-primary, #b42318)' }}
                 >
-                  Remove
+                  {t('connectors.remove')}
                 </button>
               ) : null}
             </div>
@@ -894,7 +898,7 @@ function ConnectorRow({
 
           {tasks.length > 0 ? (
             <div style={{ marginBottom: 10 }} data-mcp-apps-connector-tasks={server.name}>
-              <div style={GROUP_LABEL_STYLE}>Active tasks ({tasks.length})</div>
+              <div style={GROUP_LABEL_STYLE}>{t('connectors.activeTasks', { count: tasks.length })}</div>
               {tasks.map(task => (
                 <div key={task.taskId} style={TASK_ROW_STYLE}>
                   <span style={TASK_BADGE_STYLE}>{task.status}</span>
@@ -907,7 +911,7 @@ function ConnectorRow({
                     onClick={() => { void handleCancelTask(task) }}
                     style={SMALL_BTN_STYLE}
                   >
-                    {cancellingTask === task.taskId ? 'Cancelling…' : 'Cancel'}
+                    {cancellingTask === task.taskId ? t('connectors.cancelling') : t('connectors.cancel')}
                   </button>
                 </div>
               ))}

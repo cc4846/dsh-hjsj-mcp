@@ -13,6 +13,7 @@
 
 - **`ui/open-link` 支持**：App 可以请求宿主在新标签页打开经校验的 `http(s)` 链接；宿主声明 `openLinks` 能力，URL 不合法或 `window.open` 失败时返回 `{ isError: true }`。
 - **App CSP 允许回环 `http`/`ws`**：本地 Vite 开发服务器（`http://127.0.0.1:5173`）也能内嵌；明文源只对回环主机放行。
+- **三语界面（English / 简体中文 / 繁體中文）**：跟随宿主语言设置，切换语言无需重载。
 - **OAuth 请求带上自定义请求头**：需要静态头（租户 id、应用 id、网关 token）的服务器，在发现、DCR、授权、换 token 全流程都会带上该头；授权服务器跨源时可开 `oauth.forwardHeaders`。
 
 ![DSH 聊天里渲染的 MCP App](docs/screenshots/hero-mcp-app.png)
@@ -31,6 +32,7 @@
 - **MCP Elicitation（`form` + `url`）**：支持 [MCP Elicitation（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) 的表单/URL 提示（宿主级遮罩），并在 `-32042`（`UrlElicitationRequired`）时自动重试一次。
 - **可选的 MCP Tasks**：支持 [MCP Tasks（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)（`enableTasks: true`），带实时状态与逐个任务的 **取消**。
 - **原生 OAuth**：浏览器 PKCE + DCR（[MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)）与机器对机器的 [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials)（`io.modelcontextprotocol/oauth-client-credentials`、`client_secret_basic`）。配置的 `headers` 会带在同源 OAuth 请求上；授权服务器跨源时用 `oauth.forwardHeaders: true` 一并转发。
+- **界面多语言（English、简体中文、繁體中文）**：所有文案走类型化字典，跟随宿主当前语言并在切换时即时重渲染；繁体中文会注册进宿主语言列表，可在「设置 → 通用 → 语言」中选择。
 - **无头环境可用**：在 `tui`/`headless` profile 上也会注册宿主侧 MCP 工具（不硬依赖 `webServer`）。
 
 ## 能力对比

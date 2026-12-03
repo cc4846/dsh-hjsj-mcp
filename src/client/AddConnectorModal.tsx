@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientConnectionRpc } from './McpAppToolView'
 import { useSurfaceColors } from './surface'
+import { useTranslate } from './i18n'
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -125,6 +126,7 @@ function initialAuthMode(cfg?: MaskedUiServerConfig): AuthMode {
 }
 
 export function AddConnectorModal({ connection, mode, initialConfig, onClose, onSaved }: AddConnectorModalProps) {
+  const t = useTranslate()
   const surface = useSurfaceColors()
   const isEdit = mode === 'edit' && Boolean(initialConfig)
 
@@ -268,12 +270,12 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
     authMode?: AuthMode
   }) => {
     if (!isValidServerSlug(effectiveSlug)) {
-      setError('Enter a valid connector name (letters, digits, "-" or "_", no "__" or trailing "_")')
+      setError(t('addConnector.error.name'))
       return
     }
     const trimmedUrl = urlInput.trim()
     if (!trimmedUrl) {
-      setError('MCP server URL is required')
+      setError(t('addConnector.error.url'))
       return
     }
 
@@ -285,7 +287,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
     if (trimmedTimeout.length > 0) {
       const n = Number(trimmedTimeout)
       if (!Number.isFinite(n) || n < 1) {
-        setError('Tool call timeout must be a positive number of milliseconds')
+        setError(t('addConnector.error.timeout'))
         return
       }
       parsedTimeout = Math.floor(n)
@@ -296,7 +298,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
     if (trimmedRetries.length > 0) {
       const n = Number(trimmedRetries)
       if (!Number.isFinite(n) || n < 0) {
-        setError('Reconnect attempts must be zero or a positive number')
+        setError(t('addConnector.error.retries'))
         return
       }
       parsedMaxRetries = Math.floor(n)
@@ -320,7 +322,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
         }
       }
       if (activeAuth === 'header' && Object.keys(headers).length === 0) {
-        setError('Enter at least one header or Bearer token')
+        setError(t('addConnector.error.headers'))
         return
       }
     }
@@ -343,12 +345,12 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
       const grantType = activeAuth === 'oauth-m2m' ? 'client_credentials' : 'authorization_code'
       const trimmedClientId = clientId.trim()
       if (!trimmedClientId) {
-        setError('OAuth Client ID is required')
+        setError(t('addConnector.error.clientId'))
         return
       }
       const hasSecret = clientSecret.length > 0 || (hasExistingClientSecret && !originChanged)
       if (grantType === 'client_credentials' && !hasSecret) {
-        setError('OAuth Client Secret is required for machine-to-machine (client_credentials)')
+        setError(t('addConnector.error.clientSecret'))
         return
       }
       oauth = {
@@ -396,12 +398,12 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
   const handleContinueStep1 = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!isValidServerSlug(effectiveSlug)) {
-      setError('Enter a valid connector name (letters, digits, "-" or "_", no "__" or trailing "_")')
+      setError(t('addConnector.error.name'))
       return
     }
     const trimmedUrl = urlInput.trim()
     if (!trimmedUrl) {
-      setError('MCP server URL is required')
+      setError(t('addConnector.error.url'))
       return
     }
 
@@ -434,7 +436,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
         setAuthMode(probe.auth)
       } else {
         setAuthMode('none')
-        setProbeError(probe.error ?? 'Could not auto-detect server configuration. You can configure transport and authentication manually.')
+        setProbeError(probe.error ?? t('addConnector.probeFailed'))
       }
       setStep('configure')
     } catch (err) {
@@ -473,13 +475,13 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
         <style>{MODAL_STYLE_CSS}</style>
         <div style={HEADER_STYLE}>
           <h2 id="dsh-mcp-connector-modal-title" style={TITLE_STYLE}>
-            {isEdit ? `Edit ${initialConfig?.name}` : 'Add custom connector'}
+            {isEdit ? t('addConnector.edit', { name: initialConfig?.name ?? '' }) : t('addConnector.add')}
           </h2>
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
-            aria-label="Close modal"
+            aria-label={t('addConnector.close')}
             className="mcpModalSecondary"
             style={CLOSE_BUTTON_STYLE}
           >
@@ -490,13 +492,13 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
         {step === 'url' ? (
           <form onSubmit={handleContinueStep1} style={BODY_STYLE}>
             <div style={FIELD_STYLE}>
-              <label htmlFor="dsh-mcp-connector-name" style={LABEL_STYLE}>Name</label>
+              <label htmlFor="dsh-mcp-connector-name" style={LABEL_STYLE}>{t('addConnector.name')}</label>
               <input
                 id="dsh-mcp-connector-name"
                 type="text"
                 value={nameInput}
                 onChange={e => setNameInput(e.target.value)}
-                placeholder="e.g. Linear"
+                placeholder={t('addConnector.namePlaceholder')}
                 autoFocus
                 disabled={busy}
                 className="mcpModalControl"
@@ -507,24 +509,24 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                   ID: <code>{effectiveSlug || '—'}</code>
                 </div>
               ) : (
-                <div style={HINT_STYLE}>Used as the unique connector identifier in tool names.</div>
+                <div style={HINT_STYLE}>{t('addConnector.nameHint')}</div>
               )}
             </div>
 
             <div style={FIELD_STYLE}>
-              <label htmlFor="dsh-mcp-connector-url" style={LABEL_STYLE}>MCP server URL</label>
+              <label htmlFor="dsh-mcp-connector-url" style={LABEL_STYLE}>{t('addConnector.url')}</label>
               <input
                 id="dsh-mcp-connector-url"
                 type="text"
                 inputMode="url"
                 value={urlInput}
                 onChange={e => setUrlInput(e.target.value)}
-                placeholder="https://mcp.example.com/mcp"
+                placeholder={t('addConnector.urlPlaceholder')}
                 disabled={busy}
                 className="mcpModalControl"
                 style={INPUT_STYLE}
               />
-              <div style={HINT_STYLE}>Use https:// (or http://localhost for local servers).</div>
+              <div style={HINT_STYLE}>{t('addConnector.urlHint')}</div>
             </div>
 
             {error ? (
@@ -533,7 +535,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
 
             <div style={FOOTER_STYLE}>
               <button type="button" onClick={onClose} disabled={busy} className="mcpModalSecondary" style={SECONDARY_BTN_STYLE}>
-                Cancel
+                {t('addConnector.cancel')}
               </button>
               <button
                 type="submit"
@@ -541,7 +543,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                 className="mcpModalPrimary"
                 style={PRIMARY_BTN_STYLE}
               >
-                {busy ? 'Checking…' : 'Continue'}
+                {busy ? t('addConnector.checking') : t('addConnector.continue')}
               </button>
             </div>
           </form>
@@ -558,7 +560,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
             ) : null}
 
             <div style={FIELD_STYLE}>
-              <label htmlFor="dsh-mcp-connector-name-edit" style={LABEL_STYLE}>Name</label>
+              <label htmlFor="dsh-mcp-connector-name-edit" style={LABEL_STYLE}>{t('addConnector.name')}</label>
               <input
                 id="dsh-mcp-connector-name-edit"
                 type="text"
@@ -570,7 +572,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
             </div>
 
             <div style={FIELD_STYLE}>
-              <label htmlFor="dsh-mcp-connector-url-edit" style={LABEL_STYLE}>MCP server URL</label>
+              <label htmlFor="dsh-mcp-connector-url-edit" style={LABEL_STYLE}>{t('addConnector.url')}</label>
               <input
                 id="dsh-mcp-connector-url-edit"
                 type="text"
@@ -583,13 +585,13 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
               />
               {originChanged ? (
                 <div style={WARNING_TEXT_STYLE} data-mcp-apps-origin-warning>
-                  URL origin changed — existing credentials will be cleared on save.
+                  {t('addConnector.originChanged')}
                 </div>
               ) : null}
             </div>
 
             <div style={FIELD_STYLE}>
-              <label htmlFor="dsh-mcp-connector-auth" style={LABEL_STYLE}>Authentication</label>
+              <label htmlFor="dsh-mcp-connector-auth" style={LABEL_STYLE}>{t('addConnector.authentication')}</label>
               <select
                 id="dsh-mcp-connector-auth"
                 value={authMode}
@@ -597,19 +599,17 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                 disabled={busy}
                 style={SELECT_STYLE}
               >
-                <option value="none">None</option>
-                <option value="header">Bearer token / Custom headers</option>
-                <option value="oauth-dcr">OAuth (Dynamic registration)</option>
-                <option value="oauth-static">OAuth (Static client)</option>
-                <option value="oauth-m2m">OAuth (Client credentials / M2M)</option>
+                <option value="none">{t('addConnector.auth.none')}</option>
+                <option value="header">{t('addConnector.auth.header')}</option>
+                <option value="oauth-dcr">{t('addConnector.auth.oauthDcr')}</option>
+                <option value="oauth-static">{t('addConnector.auth.oauthStatic')}</option>
+                <option value="oauth-m2m">{t('addConnector.auth.oauthM2m')}</option>
               </select>
             </div>
 
             {showExternalUrlNotice ? (
               <div style={WARNING_BOX_STYLE} role="note" data-mcp-apps-external-url-hint>
-                Browser sign-in completes against this host's loopback callback, so it only works from a
-                browser on this machine. To use DSH from another device, set <code>externalUrl</code> in{' '}
-                <code>cordis.patch.yml</code> (e.g. <code>externalUrl: https://your-dsh-host.example.com</code>).
+                {t('addConnector.externalUrlNotice')}
               </div>
             ) : null}
 
@@ -617,12 +617,10 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
               <div style={FIELD_STYLE} data-mcp-apps-header-editor>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span style={LABEL_STYLE}>
-                    {authMode === 'header'
-                      ? 'Request headers'
-                      : 'Request headers (sent to the MCP server; also used by its OAuth flow)'}
+                    {authMode === 'header' ? t('addConnector.headers.label') : t('addConnector.headers.labelOauth')}
                   </span>
                   <button type="button" onClick={addHeaderRow} disabled={busy} style={LINK_BTN_STYLE}>
-                    + Add header
+                    {t('addConnector.headers.add')}
                   </button>
                 </div>
                 {headerEntries.map(entry => (
@@ -634,8 +632,8 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                         const val = e.target.value
                         setHeaderEntries(prev => prev.map(item => item.id === entry.id ? { ...item, key: val } : item))
                       }}
-                      placeholder="Authorization"
-                      aria-label="Header name"
+                      placeholder={t('addConnector.headers.namePlaceholder')}
+                      aria-label={t('addConnector.headers.name')}
                       disabled={busy}
                       style={{ ...INPUT_STYLE, flex: '1 1 38%' }}
                     />
@@ -646,8 +644,8 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                         const val = e.target.value
                         setHeaderEntries(prev => prev.map(item => item.id === entry.id ? { ...item, value: val } : item))
                       }}
-                      placeholder={entry.isMaskedSecret && !originChanged ? '•••••••• (unchanged)' : 'Bearer …'}
-                      aria-label="Header value"
+                      placeholder={entry.isMaskedSecret && !originChanged ? t('addConnector.headers.masked') : t('addConnector.headers.valuePlaceholder')}
+                      aria-label={t('addConnector.headers.value')}
                       disabled={busy}
                       style={{ ...INPUT_STYLE, flex: '1 1 56%' }}
                     />
@@ -656,7 +654,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                         type="button"
                         onClick={() => removeHeaderRow(entry.id)}
                         disabled={busy}
-                        aria-label={`Remove header ${entry.key || entry.id}`}
+                        aria-label={t('addConnector.headers.remove', { name: entry.key || entry.id })}
                         style={ICON_BTN_STYLE}
                       >
                         ✕
@@ -679,17 +677,14 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                   disabled={busy}
                   style={{ marginTop: 2 }}
                 />
-                <span>
-                  Send these headers to the authorization server too — only needed when it runs on a
-                  different origin than the MCP server (e.g. a shared SSO host).
-                </span>
+                <span>{t('addConnector.forward')}</span>
               </label>
             ) : null}
 
             {authMode === 'oauth-static' || authMode === 'oauth-m2m' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={FIELD_STYLE}>
-                  <label htmlFor="dsh-mcp-oauth-client-id" style={LABEL_STYLE}>Client ID</label>
+                  <label htmlFor="dsh-mcp-oauth-client-id" style={LABEL_STYLE}>{t('addConnector.clientId')}</label>
                   <input
                     id="dsh-mcp-oauth-client-id"
                     type="text"
@@ -701,7 +696,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                 </div>
                 <div style={FIELD_STYLE}>
                   <label htmlFor="dsh-mcp-oauth-client-secret" style={LABEL_STYLE}>
-                    Client Secret{authMode === 'oauth-static' ? ' (optional)' : ''}
+                    {t('addConnector.clientSecret')}{authMode === 'oauth-static' ? t('addConnector.optional') : ''}
                   </label>
                   <input
                     id="dsh-mcp-oauth-client-secret"
@@ -714,13 +709,13 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                   />
                 </div>
                 <div style={FIELD_STYLE}>
-                  <label htmlFor="dsh-mcp-oauth-scopes" style={LABEL_STYLE}>Scopes (optional)</label>
+                  <label htmlFor="dsh-mcp-oauth-scopes" style={LABEL_STYLE}>{t('addConnector.scopes')}</label>
                   <input
                     id="dsh-mcp-oauth-scopes"
                     type="text"
                     value={scopesInput}
                     onChange={e => setScopesInput(e.target.value)}
-                    placeholder="read write"
+                    placeholder={t('addConnector.scopesPlaceholder')}
                     disabled={busy}
                     style={INPUT_STYLE}
                   />
@@ -735,12 +730,12 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                 aria-expanded={advancedOpen}
                 style={ADVANCED_TOGGLE_STYLE}
               >
-                <span>{advancedOpen ? '▾' : '▸'} Advanced</span>
+                <span>{advancedOpen ? '▾' : '▸'} {t('addConnector.advanced')}</span>
               </button>
               {advancedOpen ? (
                 <div style={ADVANCED_PANEL_STYLE} data-mcp-apps-advanced-panel>
                   <div style={FIELD_STYLE}>
-                    <label htmlFor="dsh-mcp-connector-transport" style={LABEL_STYLE}>Transport</label>
+                    <label htmlFor="dsh-mcp-connector-transport" style={LABEL_STYLE}>{t('addConnector.transport')}</label>
                     <select
                       id="dsh-mcp-connector-transport"
                       value={transport}
@@ -748,26 +743,26 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       disabled={busy}
                       style={SELECT_STYLE}
                     >
-                      <option value="streamable-http">Streamable HTTP</option>
-                      <option value="sse">SSE (legacy)</option>
+                      <option value="streamable-http">{t('addConnector.transport.streamable')}</option>
+                      <option value="sse">{t('addConnector.transport.sse')}</option>
                     </select>
                   </div>
                   <div style={FIELD_STYLE}>
-                    <label htmlFor="dsh-mcp-connector-timeout" style={LABEL_STYLE}>Tool call timeout (ms)</label>
+                    <label htmlFor="dsh-mcp-connector-timeout" style={LABEL_STYLE}>{t('addConnector.timeout')}</label>
                     <input
                       id="dsh-mcp-connector-timeout"
                       type="number"
                       min={1}
                       value={timeoutInput}
                       onChange={e => setTimeoutInput(e.target.value)}
-                      placeholder="30000 (default)"
+                      placeholder={t('addConnector.timeoutPlaceholder')}
                       disabled={busy}
                       className="mcpModalControl"
                       style={INPUT_STYLE}
                     />
                   </div>
                   <div style={FIELD_STYLE}>
-                    <label htmlFor="dsh-mcp-connector-app-calls" style={LABEL_STYLE}>App tool calls</label>
+                    <label htmlFor="dsh-mcp-connector-app-calls" style={LABEL_STYLE}>{t('addConnector.appCalls')}</label>
                     <select
                       id="dsh-mcp-connector-app-calls"
                       value={allowAppToolCalls}
@@ -775,12 +770,12 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       disabled={busy}
                       style={SELECT_STYLE}
                     >
-                      <option value="deny">Deny (blocked)</option>
-                      <option value="approve">Approve (prompt per call)</option>
+                      <option value="deny">{t('addConnector.appCalls.deny')}</option>
+                      <option value="approve">{t('addConnector.appCalls.approve')}</option>
                     </select>
                   </div>
                   <div style={FIELD_STYLE}>
-                    <label htmlFor="dsh-mcp-connector-app-messages" style={LABEL_STYLE}>App messages to the agent</label>
+                    <label htmlFor="dsh-mcp-connector-app-messages" style={LABEL_STYLE}>{t('addConnector.appMessages')}</label>
                     <select
                       id="dsh-mcp-connector-app-messages"
                       value={allowAppMessages}
@@ -788,12 +783,12 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       disabled={busy}
                       style={SELECT_STYLE}
                     >
-                      <option value="approve">Approve (ask first)</option>
-                      <option value="deny">Deny (blocked)</option>
+                      <option value="approve">{t('addConnector.appMessages.approve')}</option>
+                      <option value="deny">{t('addConnector.appCalls.deny')}</option>
                     </select>
                   </div>
                   <div style={FIELD_STYLE}>
-                    <label htmlFor="dsh-mcp-connector-elicitation" style={LABEL_STYLE}>Server questions (elicitation)</label>
+                    <label htmlFor="dsh-mcp-connector-elicitation" style={LABEL_STYLE}>{t('addConnector.elicitation')}</label>
                     <select
                       id="dsh-mcp-connector-elicitation"
                       value={elicitation}
@@ -801,19 +796,19 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       disabled={busy}
                       style={SELECT_STYLE}
                     >
-                      <option value="form">Form (shown inside DSH)</option>
-                      <option value="deny">Deny (blocked)</option>
+                      <option value="form">{t('addConnector.elicitation.form')}</option>
+                      <option value="deny">{t('addConnector.appCalls.deny')}</option>
                     </select>
                   </div>
                   <div style={FIELD_STYLE}>
-                    <label htmlFor="dsh-mcp-connector-max-retries" style={LABEL_STYLE}>Reconnect attempts</label>
+                    <label htmlFor="dsh-mcp-connector-max-retries" style={LABEL_STYLE}>{t('addConnector.retries')}</label>
                     <input
                       id="dsh-mcp-connector-max-retries"
                       type="number"
                       min={0}
                       value={maxRetriesInput}
                       onChange={e => setMaxRetriesInput(e.target.value)}
-                      placeholder="5 (default)"
+                      placeholder={t('addConnector.retriesPlaceholder')}
                       disabled={busy}
                       className="mcpModalControl"
                       style={INPUT_STYLE}
@@ -826,7 +821,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       onChange={e => setEnableTasks(e.target.checked)}
                       disabled={busy}
                     />
-                    <span>Enable MCP Tasks</span>
+                    <span>{t('addConnector.enableTasks')}</span>
                   </label>
                 </div>
               ) : null}
@@ -847,14 +842,14 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                   disabled={busy}
                   style={{ ...SECONDARY_BTN_STYLE, marginRight: 'auto' }}
                 >
-                  Back
+                  {t('addConnector.back')}
                 </button>
               ) : null}
               <button type="button" onClick={onClose} disabled={busy} style={SECONDARY_BTN_STYLE}>
-                Cancel
+                {t('addConnector.cancel')}
               </button>
               <button type="submit" disabled={busy} style={PRIMARY_BTN_STYLE}>
-                {busy ? 'Saving…' : isEdit ? 'Save' : 'Add'}
+                {busy ? t('addConnector.saving') : isEdit ? t('addConnector.save') : t('addConnector.submitAdd')}
               </button>
             </div>
           </form>

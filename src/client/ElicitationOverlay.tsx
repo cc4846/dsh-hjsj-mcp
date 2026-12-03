@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { ClientConnectionRpc } from './McpAppToolView'
+import { useTranslate } from './i18n'
 
 export type ElicitationMode = 'form' | 'url'
 export type ElicitationAction = 'accept' | 'decline' | 'cancel'
@@ -242,6 +243,7 @@ export function buildFormContent(
  * oldest outstanding request so a server cannot bury the human in prompts.
  */
 export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS }: ElicitationOverlayProps) {
+  const t = useTranslate()
   const [pending, setPending] = useState<PendingElicitation[]>([])
   const [values, setValues] = useState<Record<string, unknown>>(() => Object.create(null) as Record<string, unknown>)
   const [error, setError] = useState<string | null>(null)
@@ -386,9 +388,9 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
 
   const primaryLabel = current.mode === 'url'
     ? current.outOfBand
-      ? (urlOpened ? "I've finished" : 'Open link')
-      : 'Open link & continue'
-    : 'Submit'
+      ? (urlOpened ? t('elicitation.finished') : t('elicitation.openLink'))
+      : t('elicitation.openLinkContinue')
+    : t('elicitation.submit')
 
   return (
     <div style={OVERLAY_STYLE} data-mcp-apps-elicitation={current.requestId}>
@@ -411,11 +413,11 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
             {current.serverName}
           </span>
           <span id="dsh-mcp-elicitation-title" style={TITLE_STYLE}>
-            {current.mode === 'url' ? 'Authorization requested' : 'Server needs input'}
+            {current.mode === 'url' ? t('elicitation.title.url') : t('elicitation.title.form')}
           </span>
           {pending.length > 1 ? (
             <span style={COUNT_STYLE}>
-              1 of {pending.length}
+              {t('elicitation.stepOfN', { current: 1, total: pending.length })}
             </span>
           ) : null}
         </div>
@@ -428,10 +430,10 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
 
         {current.mode === 'url' ? (
           <div style={URL_PANEL_STYLE} data-elicitation-url-host={current.host ?? ''}>
-            <div style={URL_LABEL_STYLE}>This link will open in a new tab:</div>
+            <div style={URL_LABEL_STYLE}>{t('elicitation.newTab')}</div>
             <div style={URL_HOST_STYLE}>{current.host ?? current.origin ?? 'unknown host'}</div>
             {current.origin && current.origin !== current.host ? (
-              <div style={MUTED_STYLE}>Origin: {current.origin}</div>
+              <div style={MUTED_STYLE}>{t('elicitation.origin', { origin: current.origin })}</div>
             ) : null}
             <div style={WARNING_STYLE}>
               Only continue if you recognise this site. Anything you type there is shared with this MCP server.
@@ -467,7 +469,7 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
             disabled={submitting}
             onClick={() => void respond('decline')}
           >
-            Decline
+            {t('elicitation.decline')}
           </button>
           <button
             type="button"
@@ -475,7 +477,7 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
             disabled={submitting}
             onClick={() => void respond('cancel')}
           >
-            Cancel
+            {t('elicitation.cancel')}
           </button>
           <button
             type="button"
@@ -486,7 +488,7 @@ export function ElicitationOverlay({ connection, on, pollIntervalMs = DEFAULT_PO
               ? (current.outOfBand && urlOpened ? () => void respond('accept') : handleOpenUrl)
               : handleSubmit}
           >
-            {submitting ? 'Sending…' : primaryLabel}
+            {submitting ? t('elicitation.sending') : primaryLabel}
           </button>
         </div>
       </div>
@@ -505,9 +507,10 @@ interface FormFieldsProps {
 }
 
 function FormFields({ requestId, schema, values, disabled, firstControlRef, onChange, onSubmitEnter }: FormFieldsProps) {
+  const t = useTranslate()
   const properties = Object.entries(schema?.properties ?? {})
   if (properties.length === 0) {
-    return <div style={MUTED_STYLE}>This server asked for confirmation.</div>
+    return <div style={MUTED_STYLE}>{t('elicitation.confirmation')}</div>
   }
 
   const required = new Set(schema?.required ?? [])
@@ -597,7 +600,7 @@ function FormFields({ requestId, schema, values, disabled, firstControlRef, onCh
                 ref={firstRef ? node => { firstControlRef.current = node } : undefined}
                 onChange={event => onChange(name, event.target.value)}
               >
-                {options.some(option => option.value === fieldValue) ? null : <option value="">Select…</option>}
+                {options.some(option => option.value === fieldValue) ? null : <option value="">{t('elicitation.select')}</option>}
                 {options.map(option => (
                   <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
