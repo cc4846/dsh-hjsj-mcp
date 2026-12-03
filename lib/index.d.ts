@@ -44,6 +44,13 @@ interface OAuthOptions {
   scopes?: string[];
   /** `authorization_code` (default; browser sign-in) or `client_credentials` (machine-to-machine, no browser). */
   grantType?: OAuthGrantType;
+  /**
+   * Send this server's configured `headers` on OAuth requests aimed at a
+   * different origin (the authorization server). Requests to the MCP
+   * endpoint's own origin always carry them; headers are treated as secrets,
+   * so sending them to another host is opt-in. Default `false`.
+   */
+  forwardHeaders?: boolean;
 }
 /** OAuth grants this plugin supports for a remote server. */
 type OAuthGrantType = 'authorization_code' | 'client_credentials';

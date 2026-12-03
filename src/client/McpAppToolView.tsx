@@ -3,6 +3,7 @@ import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { AppBridge, buildAllowAttribute } from '@modelcontextprotocol/ext-apps/app-bridge'
 import { withContentSecurityPolicy } from './csp'
+import { openExternalUrl, toSafeExternalUrl } from './open-link'
 
 export type ClientConnectionRpc = Pick<ConnectionHandle, 'rpc'>
 
@@ -161,8 +162,20 @@ export function createBridgeLifecycle(options: BridgeLifecycleOptions): BridgeLi
   const bridge = new AppBridge(null, hostInfo, {
     serverTools: {},
     serverResources: {},
+    // Advertising `openLinks` makes Views that feature-detect it show their
+    // link actions; the handler below is what actually opens them.
+    openLinks: {},
     message: { text: {} },
   })
+
+  bridge.onopenlink = async ({ url }) => {
+    // The View runs untrusted server HTML: validate before handing the URL to
+    // the OS browser, and surface a blocked popup as `isError` (the View falls
+    // back to a copyable link) instead of silently doing nothing.
+    const target = toSafeExternalUrl(url)
+    if (!target) return { isError: true }
+    return openExternalUrl(target) ? {} : { isError: true }
+  }
 
   bridge.oncalltool = async (params, extra) => {
     const res = await rpcCall('/api', 'mcp-apps/tools/call', {

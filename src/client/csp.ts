@@ -1,13 +1,20 @@
+/** True for the loopback hosts a local dev server binds to (`127.0.0.0/8`, `localhost`, `::1`). */
+function isLoopbackHost(host: string): boolean {
+  const cleanHost = host.toLowerCase().replace(/^\[|\]$/g, '')
+  if (cleanHost === 'localhost' || cleanHost === '::1') return true
+  const ipv4Match = cleanHost.match(/^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  return !!ipv4Match && ipv4Match.slice(1).every(octet => Number(octet) <= 255)
+}
+
 function isPrivateOrLoopbackHost(host: string): boolean {
   const cleanHost = host.toLowerCase().replace(/^\[|\]$/g, '')
-  if (cleanHost === 'localhost' || cleanHost === '::1' || cleanHost === '0.0.0.0') return true
+  if (isLoopbackHost(cleanHost) || cleanHost === '0.0.0.0') return true
   if (cleanHost.startsWith('fe80:')) return true
 
   const ipv4Match = cleanHost.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
   if (ipv4Match) {
     const [, o1, o2, o3, o4] = ipv4Match.map(Number)
     if (o1 > 255 || o2 > 255 || o3 > 255 || o4 > 255) return true
-    if (o1 === 127) return true // Loopback 127.0.0.0/8
     if (o1 === 10) return true // Private 10.0.0.0/8
     if (o1 === 172 && o2 >= 16 && o2 <= 31) return true // Private 172.16.0.0/12
     if (o1 === 192 && o2 === 168) return true // Private 192.168.0.0/16
@@ -20,6 +27,18 @@ function isPrivateOrLoopbackHost(host: string): boolean {
 const DOMAIN_PATTERN = /^([a-zA-Z0-9][-a-zA-Z0-9]*\.)+[a-zA-Z]{2,}$/
 const PUBLIC_IPV4_PATTERN = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/
 
+/**
+ * Sanitizes the `_meta.ui.csp` / permission declarations of an MCP App into
+ * CSP sources.
+ *
+ * Plain `http:`/`ws:` sources are allowed only for loopback hosts, because a local
+ * dev server (Vite, for example) serves its module graph over plain HTTP while
+ * the app itself has to stay under the host-injected CSP. Loopback is exempt
+ * from mixed-content blocking, so this cannot downgrade a public origin;
+ * every other private/link-local host is still rejected. Nothing else about
+ * the policy changes: no wildcards, no schemes other than http(s)/ws(s), no
+ * paths, no injection-shaped input.
+ */
 export function sanitizeDomains(rawDomains?: unknown): string[] {
   if (!Array.isArray(rawDomains)) return []
   return rawDomains
@@ -27,16 +46,32 @@ export function sanitizeDomains(rawDomains?: unknown): string[] {
     .map(d => d.trim())
     .filter(d => {
       if (d === '*' || d.includes(';') || d.includes(' ') || d.includes('<!--') || d.includes('-->')) return false
-      if (/^http:\/\//i.test(d)) return false
 
-      let hostWithPort = d.replace(/^(https|wss|ws):\/\//i, '')
+      const schemeMatch = /^(http|https|wss|ws):\/\//i.exec(d)
+      const scheme = schemeMatch?.[1]?.toLowerCase()
+      const hostWithPort = schemeMatch ? d.slice(schemeMatch[0].length) : d
       if (hostWithPort.includes('://')) return false
+      // A CSP source is an origin, never a URL with a path.
+      if (hostWithPort.includes('/')) return false
 
-      const parts = hostWithPort.split(':')
-      if (parts.length > 2) return false
-      if (parts.length === 2 && !/^\d{1,5}$/.test(parts[1])) return false
-
-      const host = parts[0]
+      // Split host[:port], keeping an IPv6 literal (`[::1]:5173`) in one piece.
+      let host: string
+      if (hostWithPort.startsWith('[')) {
+        const close = hostWithPort.indexOf(']')
+        if (close < 0) return false
+        host = hostWithPort.slice(0, close + 1)
+        const rest = hostWithPort.slice(close + 1)
+        if (rest !== '' && !/^:\d{1,5}$/.test(rest)) return false
+      } else {
+        const parts = hostWithPort.split(':')
+        if (parts.length > 2) return false
+        if (parts.length === 2 && !/^\d{1,5}$/.test(parts[1])) return false
+        host = parts[0]
+      }
+      if (scheme === 'http' || scheme === 'ws') {
+        // Plaintext (http/ws) is only ever allowed to loopback; a public host must use https/wss.
+        return isLoopbackHost(host)
+      }
       if (isPrivateOrLoopbackHost(host)) return false
 
       const hostToCheck = host.startsWith('*.') ? host.slice(2) : host

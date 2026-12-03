@@ -61,7 +61,7 @@ Each recipe below is either a **full patch** (`- id: mcp-apps`) or a **server fr
         allowAppToolCalls: approve
 ```
 
-- `env` applies to `stdio` servers; `headers` applies to remote (`streamable-http` / `sse`) servers.
+- `env` applies to `stdio` servers; `headers` applies to remote (`streamable-http` / `sse`) servers — they are also sent on the OAuth requests made against the server's own origin (protected-resource metadata, authorization-server metadata, client registration, token). Set `oauth.forwardHeaders: true` to send them to an authorization server on a different origin.
 - `DSH_*`, secret-shaped names (`KEY`/`PASSWORD`/`SECRET`/`TOKEN`), `SSH_AUTH_SOCK`, and `GPG_AGENT_INFO` expand to `""` unless listed in `allowedVars`.
 
 ### HTTPS server with a bearer header (server fragment)
@@ -160,7 +160,7 @@ Both `clientId` and `clientSecret` are required; an empty expanded `clientSecret
 | `servers.<id>.cwd` | `string` | — | Working directory (`stdio`). |
 | `servers.<id>.env` | `Record<string, string>` | `{}` | Subprocess env vars (`stdio`), with `${VAR}` / `${VAR:-default}` expansion. |
 | `servers.<id>.url` | `string` | — | Remote endpoint URL (`sse`, `streamable-http`). `http://` is loopback-only. |
-| `servers.<id>.headers` | `Record<string, string>` | `{}` | Custom HTTP headers (`sse`, `streamable-http`), with `${VAR}` expansion in YAML. |
+| `servers.<id>.headers` | `Record<string, string>` | `{}` | Custom HTTP headers (`sse`, `streamable-http`), with `${VAR}` expansion in YAML. Also sent on OAuth requests to the server's own origin; add `oauth.forwardHeaders: true` for a different-origin authorization server. |
 | `servers.<id>.toolCallTimeoutMs` | `number` | `30000` | Per-server timeout in ms (`>= 1`). Tool calls get `max(timeout, 300000)` unless `elicitation: 'deny'` and `enableTasks: false`; `tasks/cancel` and resource reads always use this timeout. |
 | `servers.<id>.reconnectOptions` | `{ maxRetries?, initialDelayMs?, maxDelayMs?, backoffFactor? }` | `{5, 1000, 30000, 1.5}` | Exponential-backoff reconnect tuning (`stdio` and remote). |
 | `servers.<id>.allowAppToolCalls` | `'deny' \| 'approve' \| 'allow' \| boolean` | `'deny'` | Reverse tool-call policy (`true` = `'allow'`, `false` = `'deny'`). See [Security](security.md#reverse-tool-call-security-model). |
@@ -170,7 +170,7 @@ Both `clientId` and `clientSecret` are required; an empty expanded `clientSecret
 | `servers.<id>.allowedPermissions` | `string[]` | `[]` | Allowlist for `camera`, `microphone`, and `geolocation` iframe permissions. |
 | `servers.<id>.allowedVars` | `string[]` | `[]` | Blocked env var names (`DSH_*`, secret-shaped, agent sockets) this server may expand in YAML `env`, `headers`, or `oauth.clientSecret`. |
 | `servers.<id>.maxMessageBytes` | `number` | `16777216` | Max incoming message size in bytes (`>= 1`, default 16 MB). |
-| `servers.<id>.oauth` | `true \| { grantType?, clientId?, clientSecret?, scopes?: string[] }` | — | Native OAuth (`sse`, `streamable-http`). `true` = DCR + PKCE; object with `clientId` = static client; `grantType: 'client_credentials'` = M2M (`client_secret_basic`). `clientSecret` supports `${VAR}` expansion. |
+| `servers.<id>.oauth` | `true \| { grantType?, clientId?, clientSecret?, forwardHeaders?, scopes?: string[] }` | — | Native OAuth (`sse`, `streamable-http`). `true` = DCR + PKCE; object with `clientId` = static client; `grantType: 'client_credentials'` = M2M (`client_secret_basic`). `clientSecret` supports `${VAR}` expansion. `forwardHeaders: true` also sends the server's `headers` to a different-origin authorization server. |
 
 `${VAR}` / `${VAR:-default}` expansion applies to YAML `env`, `headers`, and `oauth.clientSecret` — not `url`, `args`, `cwd`, or `oauth.clientId`. `$$` escapes a literal `$`. Nested defaults (e.g. `${A:-${B}}`) are not expanded recursively.
 

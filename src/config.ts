@@ -78,6 +78,13 @@ export interface OAuthOptions {
   scopes?: string[]
   /** `authorization_code` (default; browser sign-in) or `client_credentials` (machine-to-machine, no browser). */
   grantType?: OAuthGrantType
+  /**
+   * Send this server's configured `headers` on OAuth requests aimed at a
+   * different origin (the authorization server). Requests to the MCP
+   * endpoint's own origin always carry them; headers are treated as secrets,
+   * so sending them to another host is opt-in. Default `false`.
+   */
+  forwardHeaders?: boolean
 }
 
 /** OAuth grants this plugin supports for a remote server. */
@@ -175,6 +182,7 @@ const OAuthOptionsSchema: Schema<OAuthOptions> = Schema.object({
   clientId: Schema.string().description('Statically registered OAuth client ID. Omit to use dynamic client registration (RFC 7591). Required with `grantType: client_credentials`.'),
   clientSecret: Schema.string().role('secret').description('Statically registered OAuth client secret, if the authorization server issued one. Supports `${VAR}` expansion and is never returned to clients. Required with `grantType: client_credentials`.'),
   scopes: Schema.array(String).description('OAuth scopes to request during authorization or in the client_credentials token request.'),
+  forwardHeaders: Schema.boolean().default(false).description('Also send this server\'s configured `headers` on OAuth requests that target a different origin than the MCP endpoint (the authorization server). Requests to the MCP endpoint\'s own origin always carry them. Default `false`, since headers may be secrets scoped to one host.'),
 }).description('Static OAuth client configuration.')
 
 const OAuthSchema = Schema.union([
@@ -188,7 +196,7 @@ const RemoteSchema: Schema<RemoteServerConfig> = Schema.object({
     Schema.const('streamable-http'),
   ]).required().description('Transport kind: a remote MCP server reached over HTTP, either as SSE or streamable HTTP.'),
   url: Schema.string().required().pattern(REMOTE_URL_PATTERN).description('HTTP(S) endpoint of the remote MCP server.'),
-  headers: Schema.dict(Schema.string().role('secret')).default({}).description('Extra HTTP headers sent with every request to this server. Supports `${VAR}` expansion; values are treated as secrets and never returned to clients.'),
+  headers: Schema.dict(Schema.string().role('secret')).default({}).description('Extra HTTP headers sent with every request to this server, including the OAuth discovery/registration/token requests on the server\'s own origin (other origins only with `oauth.forwardHeaders`). Supports `${VAR}` expansion; values are treated as secrets and never returned to clients.'),
   toolCallTimeoutMs: Schema.number().min(1).default(30000).role('ms').description('Maximum time to wait for a tool call to this server to complete, in milliseconds.'),
   reconnectOptions: ReconnectSchema.default({}),
   allowAppToolCalls: AppToolCallsSchema,

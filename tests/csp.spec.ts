@@ -29,6 +29,40 @@ describe('Dynamic CSP Sanitization & Synthesis', () => {
     ])
   })
 
+  it('allows plain http/ws only to loopback hosts', () => {
+    const sanitized = sanitizeDomains([
+      'http://127.0.0.1:5173',
+      'http://localhost:5173',
+      'http://[::1]:5173',
+      'http://127.1.2.3',
+      'http://192.168.1.10:5173',
+      'http://10.0.0.5',
+      'http://example.com',
+      'http://127.0.0.1:5173/app.js',
+      'ws://127.0.0.1:5173',
+      'ws://example.com',
+      'https://127.0.0.1',
+    ])
+    expect(sanitized).toEqual([
+      'http://127.0.0.1:5173',
+      'http://localhost:5173',
+      'http://[::1]:5173',
+      'http://127.1.2.3',
+      'ws://127.0.0.1:5173',
+    ])
+  })
+
+  it('puts a loopback dev server into the CSP it synthesizes', () => {
+    const policy = buildDynamicCsp({
+      resourceDomains: ['http://127.0.0.1:5173'],
+      connectDomains: ['http://127.0.0.1:5173', 'ws://127.0.0.1:5173'],
+    })
+    expect(policy).toContain("script-src 'unsafe-inline' 'unsafe-eval' blob: data: http://127.0.0.1:5173")
+    expect(policy).toContain('connect-src')
+    expect(policy).toContain('ws://127.0.0.1:5173')
+    expect(policy).not.toContain('http://insecure.com')
+  })
+
   it('buildDynamicCsp does not contain bare https: in img-src', () => {
     const csp = buildDynamicCsp()
     expect(csp).not.toMatch(/img-src[^;]*\bhttps:\b/)

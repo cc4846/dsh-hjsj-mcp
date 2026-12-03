@@ -37,10 +37,13 @@ import {
 } from '../elicitation-store'
 import { createStdioTransport, type ManagedStdio } from './subprocess'
 import {
+  configuredHeadersFilter,
   createRemoteTransport,
   createSsrfGuardedFetch,
   probeRemoteServer,
+  resolveRemoteHeaders,
   validateRemoteUrlSyntax,
+  withConfiguredHeaders,
   type ProbeRemoteServerResult,
 } from './remote'
 import { OAuthTokenStore } from './oauth-token-store'
@@ -917,6 +920,19 @@ export class ServerPool {
   }
 
   /**
+   * Fetch used by every request of this server's OAuth flow (discovery, DCR,
+   * token exchange, refresh). It applies the server's configured `headers` on
+   * top of the base fetch, subject to {@link configuredHeadersFilter}: requests
+   * to the MCP endpoint's own origin always carry them, other origins only
+   * with `oauth.forwardHeaders`. UI-managed servers additionally keep the SSRF
+   * guard they always had.
+   */
+  private oauthFetch(serverConfig: RemoteServerConfig): FetchLike {
+    const base = serverConfig.source === 'ui' ? createSsrfGuardedFetch(fetch) : fetch
+    return withConfiguredHeaders(base, resolveRemoteHeaders(serverConfig), configuredHeadersFilter(serverConfig))
+  }
+
+  /**
    * Runs RFC 9728 discovery for an OAuth server, preferring the
    * `resource_metadata` URL advertised by the endpoint's 401/403
    * `WWW-Authenticate` header (RFC 9728 §5.1). That URL wins because it is
@@ -928,21 +944,19 @@ export class ServerPool {
    * this behavior existed — and servers whose advertised URL changes — both
    * pick up the current value.
    */
-  private discoverOAuthServer(
-    serverConfig: RemoteServerConfig,
-    fetchFn?: FetchLike
-  ): ReturnType<typeof discoverOAuthServerInfo> {
+  private discoverOAuthServer(serverConfig: RemoteServerConfig): ReturnType<typeof discoverOAuthServerInfo> {
+    const fetchFn = this.oauthFetch(serverConfig)
     return (async () => {
       let resourceMetadataUrl: string | undefined
       try {
-        const probe = await probeRemoteServer(serverConfig.url, fetchFn ? { fetchFn } : undefined)
+        const probe = await probeRemoteServer(serverConfig.url, { fetchFn })
         resourceMetadataUrl = probe.resourceMetadataUrl
       } catch {
         // Discovery below falls back to the RFC 9728 origin-root location.
       }
       return discoverOAuthServerInfo(serverConfig.url, {
         ...(resourceMetadataUrl ? { resourceMetadataUrl: new URL(resourceMetadataUrl) } : {}),
-        ...(fetchFn ? { fetchFn } : {}),
+        fetchFn,
       })
     })()
   }
@@ -979,7 +993,7 @@ export class ServerPool {
 
     return this.withOAuthLock(serverName, async () => {
       const provider = this.getOrCreateAuthorizationCodeProvider(serverName, oauth)
-      const fetchFn = serverConfig.source === 'ui' ? createSsrfGuardedFetch(fetch) : undefined
+      const fetchFn = this.oauthFetch(serverConfig)
 
       // A registration made for another callback address (e.g. the port changed) cannot be reused.
       const registered = provider.clientInformation() as { redirect_uris?: string[] } | undefined
@@ -987,17 +1001,14 @@ export class ServerPool {
         this.oauthTokenStore.clearClientInformation(serverName)
       }
 
-      const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await this.discoverOAuthServer(
-        serverConfig,
-        fetchFn
-      )
+      const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await this.discoverOAuthServer(serverConfig)
 
       let clientInformation = await provider.clientInformation()
       if (!clientInformation) {
         clientInformation = await registerClient(authorizationServerUrl, {
           metadata: authorizationServerMetadata,
           clientMetadata: provider.clientMetadata,
-          ...(fetchFn ? { fetchFn } : {}),
+          fetchFn,
         })
         await provider.saveClientInformation(clientInformation)
       }
@@ -1047,11 +1058,8 @@ export class ServerPool {
       throw new Error(`No OAuth client registered for server "${serverName}"`)
     }
 
-    const fetchFn = serverConfig.source === 'ui' ? createSsrfGuardedFetch(fetch) : undefined
-    const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await this.discoverOAuthServer(
-      serverConfig,
-      fetchFn
-    )
+    const fetchFn = this.oauthFetch(serverConfig)
+    const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await this.discoverOAuthServer(serverConfig)
 
     const tokens = await exchangeAuthorization(authorizationServerUrl, {
       metadata: authorizationServerMetadata,
@@ -1060,7 +1068,7 @@ export class ServerPool {
       codeVerifier: pending.codeVerifier,
       redirectUri: provider.redirectUrl,
       resource: resourceMetadata ? new URL(resourceMetadata.resource) : undefined,
-      ...(fetchFn ? { fetchFn } : {}),
+      fetchFn,
     })
 
     await provider.saveTokens(tokens)

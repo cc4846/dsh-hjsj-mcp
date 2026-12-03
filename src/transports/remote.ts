@@ -554,6 +554,56 @@ export async function probeRemoteServer(
   }
 }
 
+/** Expands this server's configured `headers` (`${VAR}` is only expanded for YAML servers, never UI ones). */
+export function resolveRemoteHeaders(config: RemoteServerConfig): Record<string, string> {
+  return config.source === 'ui'
+    ? { ...(config.headers ?? {}) }
+    : expandEnvVars(config.headers, process.env, new Set(config.allowedVars))
+}
+
+/**
+ * Predicate controlling which outbound URLs receive this server's configured
+ * headers. The MCP endpoint's own origin always gets them; a different origin
+ * (an authorization server, typically) only when `oauth.forwardHeaders` opts
+ * in, since those headers are treated as secrets and may be scoped to one host.
+ */
+export function configuredHeadersFilter(config: RemoteServerConfig): (target: string) => boolean {
+  const mcpOrigin = new URL(config.url).origin
+  const forwardToAnyOrigin = config.oauth !== true && config.oauth?.forwardHeaders === true
+  return (target: string) => {
+    if (forwardToAnyOrigin) return true
+    try {
+      return new URL(target).origin === mcpOrigin
+    } catch {
+      return false
+    }
+  }
+}
+
+/**
+ * Wraps a fetch so requests it makes carry the server's configured headers,
+ * subject to `shouldSend`. Headers already present on the request win: the
+ * SDK sets `Authorization`/`content-type` on OAuth calls itself (e.g. HTTP
+ * Basic for `client_secret_basic`) and must not have them overwritten.
+ */
+export function withConfiguredHeaders(
+  baseFetch: FetchLike,
+  headers: Record<string, string>,
+  shouldSend: (target: string) => boolean
+): FetchLike {
+  const configured = Object.entries(headers)
+  if (configured.length === 0) return baseFetch
+  return (url, init) => {
+    const target = typeof url === 'string' ? url : url.toString()
+    if (!shouldSend(target)) return baseFetch(url, init)
+    const merged = new Headers(init?.headers)
+    for (const [name, value] of configured) {
+      if (!merged.has(name)) merged.set(name, value)
+    }
+    return baseFetch(url, { ...init, headers: merged })
+  }
+}
+
 export function createRemoteTransport(config: RemoteServerConfig, authProvider?: OAuthClientProvider, signal?: AbortSignal): Transport {
   const isUi = config.source === 'ui'
   const url = isUi ? validateRemoteUrlSyntax(config.url) : new URL(config.url)
@@ -567,12 +617,14 @@ export function createRemoteTransport(config: RemoteServerConfig, authProvider?:
   }
 
   // UI-managed servers never perform ${VAR} expansion on headers.
-  const expandedHeaders = isUi
-    ? { ...(config.headers ?? {}) }
-    : expandEnvVars(config.headers, process.env, new Set(config.allowedVars))
+  const expandedHeaders = resolveRemoteHeaders(config)
   const maxMessageBytes = config.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES
   const baseFetch = isUi ? createSsrfGuardedFetch(fetch) : fetch
   const cappedFetch = createByteCappedFetch(baseFetch, maxMessageBytes)
+  // The transport's own requests already carry `requestInit.headers`; wrapping
+  // the fetch as well makes the OAuth calls the SDK initiates from inside the
+  // transport (token refresh, client_credentials) send the same headers.
+  const fetchWithHeaders = withConfiguredHeaders(cappedFetch, expandedHeaders, configuredHeadersFilter(config))
   const requestInit = {
     headers: expandedHeaders,
     signal,
@@ -582,7 +634,7 @@ export function createRemoteTransport(config: RemoteServerConfig, authProvider?:
     case 'streamable-http':
       return new StreamableHTTPClientTransport(url, {
         requestInit,
-        fetch: cappedFetch,
+        fetch: fetchWithHeaders,
         authProvider,
       })
 
@@ -590,9 +642,9 @@ export function createRemoteTransport(config: RemoteServerConfig, authProvider?:
       return new SSEClientTransport(url, {
         requestInit,
         eventSourceInit: {
-          fetch: cappedFetch,
+          fetch: fetchWithHeaders,
         },
-        fetch: cappedFetch,
+        fetch: fetchWithHeaders,
         authProvider,
       })
 

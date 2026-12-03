@@ -550,13 +550,15 @@ export function apply(ctx: Context, config: Config) {
                   const scopes = Array.isArray(rawOAuth.scopes)
                     ? rawOAuth.scopes.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map(s => s.trim())
                     : undefined
-                  nextOAuth = (!clientId && !clientSecret && (!scopes || scopes.length === 0) && grantType === 'authorization_code')
+                  const forwardHeaders = rawOAuth.forwardHeaders === true
+                  nextOAuth = (!clientId && !clientSecret && (!scopes || scopes.length === 0) && grantType === 'authorization_code' && !forwardHeaders)
                     ? true
                     : {
                         grantType,
                         ...(clientId ? { clientId } : {}),
                         ...(clientSecret ? { clientSecret } : {}),
                         ...(scopes && scopes.length > 0 ? { scopes } : {}),
+                        ...(forwardHeaders ? { forwardHeaders: true } : {}),
                       }
                 }
 

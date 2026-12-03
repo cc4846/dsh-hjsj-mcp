@@ -21,6 +21,7 @@ export interface MaskedOAuthConfig {
   clientId?: string
   hasClientSecret: boolean
   scopes?: string[]
+  forwardHeaders?: boolean
 }
 
 export interface MaskedUiServerConfig {
@@ -88,7 +89,8 @@ function sanitizeOAuth(raw: unknown): true | OAuthOptions | undefined {
   const scopes = Array.isArray(obj.scopes)
     ? obj.scopes.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map(s => s.trim())
     : undefined
-  if (!clientId && !clientSecret && (!scopes || scopes.length === 0) && grantType === 'authorization_code') {
+  const forwardHeaders = obj.forwardHeaders === true
+  if (!clientId && !clientSecret && (!scopes || scopes.length === 0) && grantType === 'authorization_code' && !forwardHeaders) {
     return true
   }
   return {
@@ -96,6 +98,7 @@ function sanitizeOAuth(raw: unknown): true | OAuthOptions | undefined {
     ...(clientId ? { clientId } : {}),
     ...(clientSecret ? { clientSecret } : {}),
     ...(scopes && scopes.length > 0 ? { scopes } : {}),
+    ...(forwardHeaders ? { forwardHeaders: true } : {}),
   }
 }
 
@@ -183,6 +186,7 @@ export function maskUiServerConfig(name: string, config: RemoteServerConfig): Ma
       ...(config.oauth.clientId ? { clientId: config.oauth.clientId } : {}),
       hasClientSecret: Boolean(config.oauth.clientSecret),
       ...(config.oauth.scopes && config.oauth.scopes.length > 0 ? { scopes: [...config.oauth.scopes] } : {}),
+      ...(config.oauth.forwardHeaders ? { forwardHeaders: true } : {}),
     }
   }
 
