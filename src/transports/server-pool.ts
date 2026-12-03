@@ -13,6 +13,7 @@ import {
   startAuthorization,
   type OAuthClientProvider,
 } from '@modelcontextprotocol/sdk/client/auth.js'
+import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   elicitationAllowsForm,
@@ -22,6 +23,7 @@ import {
   resolveToolCallTimeoutMs,
   type Config,
   type OAuthOptions,
+  type RemoteServerConfig,
   type ServerConfig,
 } from '../config'
 import type { ServerToolManager, UiToolDescriptor, ToolSummary } from '../tool-manager'
@@ -915,6 +917,37 @@ export class ServerPool {
   }
 
   /**
+   * Runs RFC 9728 discovery for an OAuth server, preferring the
+   * `resource_metadata` URL advertised by the endpoint's 401/403
+   * `WWW-Authenticate` header (RFC 9728 §5.1). That URL wins because it is
+   * the only one that can point at a deployment under a context path
+   * (`https://host/hrms/mcp` cannot answer `/.well-known/*` at the origin
+   * root, which is where the SDK's origin-root discovery looks).
+   *
+   * The probe is re-run here rather than persisted, so servers added before
+   * this behavior existed — and servers whose advertised URL changes — both
+   * pick up the current value.
+   */
+  private discoverOAuthServer(
+    serverConfig: RemoteServerConfig,
+    fetchFn?: FetchLike
+  ): ReturnType<typeof discoverOAuthServerInfo> {
+    return (async () => {
+      let resourceMetadataUrl: string | undefined
+      try {
+        const probe = await probeRemoteServer(serverConfig.url, fetchFn ? { fetchFn } : undefined)
+        resourceMetadataUrl = probe.resourceMetadataUrl
+      } catch {
+        // Discovery below falls back to the RFC 9728 origin-root location.
+      }
+      return discoverOAuthServerInfo(serverConfig.url, {
+        ...(resourceMetadataUrl ? { resourceMetadataUrl: new URL(resourceMetadataUrl) } : {}),
+        ...(fetchFn ? { fetchFn } : {}),
+      })
+    })()
+  }
+
+  /**
    * Resolves the authorize URL for an oauth-enabled server: performs RFC
    * 9728/8414 discovery, registers a dynamic client if none is configured or
    * already registered, then calls the SDK's low-level `startAuthorization`
@@ -954,9 +987,9 @@ export class ServerPool {
         this.oauthTokenStore.clearClientInformation(serverName)
       }
 
-      const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await discoverOAuthServerInfo(
-        serverConfig.url,
-        fetchFn ? { fetchFn } : undefined
+      const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await this.discoverOAuthServer(
+        serverConfig,
+        fetchFn
       )
 
       let clientInformation = await provider.clientInformation()
@@ -1015,9 +1048,9 @@ export class ServerPool {
     }
 
     const fetchFn = serverConfig.source === 'ui' ? createSsrfGuardedFetch(fetch) : undefined
-    const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await discoverOAuthServerInfo(
-      serverConfig.url,
-      fetchFn ? { fetchFn } : undefined
+    const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } = await this.discoverOAuthServer(
+      serverConfig,
+      fetchFn
     )
 
     const tokens = await exchangeAuthorization(authorizationServerUrl, {

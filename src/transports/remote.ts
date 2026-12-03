@@ -37,6 +37,8 @@ export interface ProbeRemoteServerResult {
   auth: ProbeAuthKind
   hasExternalUrl: boolean
   serverName?: string
+  /** `resource_metadata` advertised by a 401/403 `WWW-Authenticate` header (RFC 9728 §5.1). */
+  resourceMetadataUrl?: string
   error?: string
 }
 
@@ -360,7 +362,7 @@ async function detectAuthFromUnauthorized(
   response: Response,
   guardedFetch: FetchLike,
   lookup?: LookupFn
-): Promise<ProbeAuthKind> {
+): Promise<{ auth: ProbeAuthKind; resourceMetadataUrl?: string }> {
   const resourceMetadataUrl = extractResourceMetadataUrl(response.headers.get('www-authenticate'))
   if (resourceMetadataUrl) {
     try {
@@ -375,12 +377,18 @@ async function detectAuthFromUnauthorized(
       fetchFn: guardedFetch,
     })
     if (info.authorizationServerMetadata) {
-      return info.authorizationServerMetadata.registration_endpoint ? 'oauth-dcr' : 'oauth-static'
+      return {
+        auth: info.authorizationServerMetadata.registration_endpoint ? 'oauth-dcr' : 'oauth-static',
+        ...(resourceMetadataUrl ? { resourceMetadataUrl: resourceMetadataUrl.toString() } : {}),
+      }
     }
   } catch (err) {
     if (err instanceof SsrfValidationError) throw err
   }
-  return 'header'
+  return {
+    auth: 'header',
+    ...(resourceMetadataUrl ? { resourceMetadataUrl: resourceMetadataUrl.toString() } : {}),
+  }
 }
 
 async function parseInitializeServerName(response: Response): Promise<{ valid: boolean; serverName?: string }> {
@@ -477,7 +485,13 @@ export async function probeRemoteServer(
     if (initResponse.status === 401 || initResponse.status === 403) {
       await initResponse.body?.cancel().catch(() => void 0)
       const auth = await detectAuthFromUnauthorized(rawUrl, initResponse, guardedFetch, opts.lookup)
-      return { ok: true, transport: 'streamable-http', auth, hasExternalUrl }
+      return {
+        ok: true,
+        transport: 'streamable-http',
+        auth: auth.auth,
+        hasExternalUrl,
+        ...(auth.resourceMetadataUrl ? { resourceMetadataUrl: auth.resourceMetadataUrl } : {}),
+      }
     }
 
     if (initResponse.ok) {
@@ -512,7 +526,13 @@ export async function probeRemoteServer(
     if (sseResponse.status === 401 || sseResponse.status === 403) {
       await sseResponse.body?.cancel().catch(() => void 0)
       const auth = await detectAuthFromUnauthorized(rawUrl, sseResponse, guardedFetch, opts.lookup)
-      return { ok: true, transport: 'sse', auth, hasExternalUrl }
+      return {
+        ok: true,
+        transport: 'sse',
+        auth: auth.auth,
+        hasExternalUrl,
+        ...(auth.resourceMetadataUrl ? { resourceMetadataUrl: auth.resourceMetadataUrl } : {}),
+      }
     }
 
     const contentType = (sseResponse.headers.get('content-type') ?? '').toLowerCase()
