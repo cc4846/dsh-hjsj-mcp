@@ -990,7 +990,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/oauth/disconnect', { server: 'linear' })
   })
 
-  it('closes AddConnectorModal via Esc and backdrop click, traps Tab focus, and restores focus to + Add', async () => {
+  it('closes AddConnectorModal via Esc or ✕, traps Tab focus, and restores focus to + Add', async () => {
     const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
       if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
       return { ok: true as const, value: [] }
@@ -1023,19 +1023,19 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
     expect(document.activeElement).toBe(addBtn)
 
-    // Re-open -> backdrop click closes & restores focus
+    // Re-open -> the ✕ button closes & restores focus
     await act(async () => {
       addBtn.click()
     })
     modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
     await act(async () => {
-      modal.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      ;(modal.querySelector('button[aria-label="Close modal"]') as HTMLButtonElement).click()
     })
     expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
     expect(document.activeElement).toBe(addBtn)
   })
 
-  it('closes AddConnectorModal when the pointer drags away from the dialog', async () => {
+  it('keeps AddConnectorModal open on an outside click or a text-selection drag', async () => {
     const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
       if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
       return { ok: true as const, value: [] }
@@ -1049,19 +1049,18 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
     const dialog = modal.querySelector('[role="dialog"]') as HTMLElement
 
-    // A small press-release on the dialog keeps it open.
+    // Clicking the backdrop does not dismiss the dialog; only the ✕, Esc and Cancel do.
     await act(async () => {
-      dialog.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200, clientY: 200 }))
-      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 210, clientY: 205 }))
+      modal.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
     expect(container!.querySelector('[data-mcp-apps-connector-modal]')).not.toBeNull()
 
-    // Dragging away from the dialog dismisses it.
+    // Dragging the pointer across the dialog (selecting text) does not dismiss it either.
     await act(async () => {
       dialog.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200, clientY: 200 }))
       window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 620, clientY: 520 }))
     })
-    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
+    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).not.toBeNull()
   })
 
   it('displays probe error state and servers/upsert error state in AddConnectorModal', async () => {
