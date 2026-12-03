@@ -176,8 +176,10 @@ printf '%s\n' "$publish_out"
 
 if [[ "$publish_rc" -ne 0 ]]; then
   case "$publish_out" in
+    *"PRO-licensed feature"*|*"Deploying to groups"*)
+      die "Nexus OSS 不允许向 group 发布（PRO 功能）。让管理员新建 npm (hosted) 仓库（如 npm-internal），再把 npm_public group 的成员加上它；然后用 --registry 指向 hosted 仓库发布" ;;
     *"Repository does not allow publishing"*)
-      die "该仓库是 group/proxy，不能写入。让 Nexus 管理员建 hosted 仓库（如 npm-hjsoft）并加入 group，再用 --registry 指向它" ;;
+      die "该仓库是 group/proxy，不能写入。让 Nexus 管理员建 hosted 仓库（如 npm-internal）并加入 group，再用 --registry 指向它" ;;
     *"409"*|*"Conflict"*|*"EPUBLISHCONFLICT"*)
       die "版本已存在（409）。hosted 仓库默认禁止覆盖，请改版本号后重发" ;;
     *"401"*|*"E401"*|*"ENEEDAUTH"*)
