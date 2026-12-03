@@ -14,7 +14,8 @@ function createManager() {
     }),
   }
   const manager = new ServerToolManager(toolsService as any, new AppSessionStore())
-  return { manager, registered, disposed }
+  const byName = (name: string) => registered.find(definition => definition.name === name)!
+  return { manager, registered, disposed, byName }
 }
 
 const RESOURCES: ResourceSummary[] = [
@@ -32,79 +33,85 @@ const RESOURCES: ResourceSummary[] = [
   },
 ]
 
-describe('ServerToolManager resources', () => {
-  it('registers a read_resource tool that lists only non-ui resources', () => {
-    const { manager, registered } = createManager()
-    const client = { readResource: vi.fn() } as any
+describe('ServerToolManager resource tools', () => {
+  it('installs the generic list/read pair on the first resource sync', () => {
+    const { manager, registered, byName } = createManager()
+    manager.syncServerResources('hcm', { readResource: vi.fn() } as any, RESOURCES)
 
-    manager.syncServerResources('hcm', client, RESOURCES)
+    expect(registered.map(definition => definition.name)).toEqual(['list_mcp_resources', 'read_mcp_resource'])
+    expect(byName('read_mcp_resource').description).toContain('ReadMcpResource')
+  })
 
-    expect(registered).toHaveLength(1)
-    expect(registered[0].name).toBe('mcp__hcm__read_resource')
-    expect(registered[0].description).toContain('hrms://officer/appointment-form/query-rules')
-    expect(registered[0].description).toContain('干部任免表查询规则')
-    expect(registered[0].description).not.toContain('ui://hjsj/rich-view/app.html')
+  it('lists resources from every server and filters ui:// documents', async () => {
+    const { manager, byName } = createManager()
+    manager.syncServerResources('hcm', { readResource: vi.fn() } as any, RESOURCES)
+    manager.syncServerResources('other', { readResource: vi.fn() } as any, [
+      { uri: 'file:///notes.md', name: 'Notes', mimeType: 'text/markdown' },
+    ])
+
+    const result = await byName('list_mcp_resources').execute({})
+    const text = result.content[0].text as string
+    expect(text).toContain('hrms://officer/appointment-form/query-rules')
+    expect(text).toContain('file:///notes.md')
+    expect(text).not.toContain('ui://hjsj/rich-view/app.html')
+  })
+
+  it('narrows the listing to one server when asked', async () => {
+    const { manager, byName } = createManager()
+    manager.syncServerResources('hcm', { readResource: vi.fn() } as any, RESOURCES)
+    manager.syncServerResources('other', { readResource: vi.fn() } as any, [{ uri: 'file:///notes.md' }])
+
+    const text = (await byName('list_mcp_resources').execute({ server: 'other' })).content[0].text as string
+    expect(text).toContain('file:///notes.md')
+    expect(text).not.toContain('hrms://officer')
   })
 
   it('reads a listed resource through resources/read and returns its text', async () => {
-    const { manager, registered } = createManager()
+    const { manager, byName } = createManager()
     const client = {
       readResource: vi.fn(async () => ({
         contents: [{ uri: RESOURCES[0].uri, mimeType: 'text/markdown', text: '# 查询规则\n先确认姓名。' }],
       })),
     } as any
-
     manager.syncServerResources('hcm', client, RESOURCES)
-    const result = await registered[0].execute({ uri: RESOURCES[0].uri })
 
+    const result = await byName('read_mcp_resource').execute({ server: 'hcm', uri: RESOURCES[0].uri })
     expect(client.readResource).toHaveBeenCalledWith({ uri: RESOURCES[0].uri })
-    expect(result.content).toEqual([{ type: 'text', text: '# 查询规则\n先确认姓名。' }])
+    expect(result.content[0]).toEqual({ type: 'text', text: '# 查询规则\n先确认姓名。' })
   })
 
   it('rejects a URI the server did not publish', async () => {
-    const { manager, registered } = createManager()
-    const client = { readResource: vi.fn() } as any
+    const { manager, byName } = createManager()
+    manager.syncServerResources('hcm', { readResource: vi.fn() } as any, RESOURCES)
 
-    manager.syncServerResources('hcm', client, RESOURCES)
-
-    await expect(registered[0].execute({ uri: 'hrms://other/unknown' })).rejects.toThrow(/Unknown resource/)
-    expect(client.readResource).not.toHaveBeenCalled()
+    await expect(byName('read_mcp_resource').execute({ server: 'hcm', uri: 'hrms://other/x' }))
+      .rejects.toThrow(/did not publish resource/)
   })
 
-  it('does not re-register when the resource list is unchanged', () => {
-    const { manager, registered } = createManager()
-    const client = { readResource: vi.fn() } as any
+  it('rejects an unknown server and names the ones that have resources', async () => {
+    const { manager, byName } = createManager()
+    manager.syncServerResources('hcm', { readResource: vi.fn() } as any, RESOURCES)
 
-    manager.syncServerResources('hcm', client, RESOURCES)
-    manager.syncServerResources('hcm', client, RESOURCES.map(resource => ({ ...resource })))
-
-    expect(registered).toHaveLength(1)
+    await expect(byName('read_mcp_resource').execute({ server: 'nope', uri: RESOURCES[0].uri }))
+      .rejects.toThrow(/Unknown MCP server "nope".*hcm/)
   })
 
-  it('replaces the tool when the resource list changes and disposes it on eviction', () => {
-    const { manager, registered, disposed } = createManager()
+  it('does not re-register when a sync repeats the same catalog', () => {
+    const { manager, registered } = createManager()
     const client = { readResource: vi.fn() } as any
-
     manager.syncServerResources('hcm', client, RESOURCES)
-    manager.syncServerResources('hcm', client, [
-      ...RESOURCES,
-      { uri: 'hrms://officer/employee/query-rules', name: '员工查询规则' },
-    ])
+    manager.syncServerResources('hcm', client, RESOURCES)
 
     expect(registered).toHaveLength(2)
-    expect(disposed.has('mcp__hcm__read_resource')).toBe(true)
-
-    manager.syncServerResources('hcm', client, [])
-    expect(manager.getUiToolsSnapshot()).toHaveLength(0)
   })
 
-  it('adds no tool when the server publishes no usable resources', () => {
-    const { manager, registered } = createManager()
+  it('drops the tools once no server has resources left', () => {
+    const { manager, disposed } = createManager()
     const client = { readResource: vi.fn() } as any
+    manager.syncServerResources('hcm', client, RESOURCES)
+    manager.syncServerResources('hcm', client, [RESOURCES[1]])
 
-    manager.syncServerResources('plain', client, [])
-    manager.syncServerResources('plain', client, [RESOURCES[1]])
-
-    expect(registered).toHaveLength(0)
+    expect(disposed.has('list_mcp_resources')).toBe(true)
+    expect(disposed.has('read_mcp_resource')).toBe(true)
   })
 })

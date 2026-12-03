@@ -79,10 +79,12 @@ export class ServerToolManager {
   /** Raw tool descriptors from the last sync, keyed by server then raw name — lets a reverse app call reuse the same task-aware execution path. Cleared on eviction. */
   private rawTools = new Map<string, Map<string, Tool>>()
 
-  /** Disposer of the per-server `read_resource` tool, keyed by server. */
-  private resourceDisposers = new Map<string, () => void>()
-  /** Fingerprint of the resource list that produced each `read_resource` tool. */
-  private resourceFingerprints = new Map<string, string>()
+  /** Non-ui resources advertised by each server, backing the generic MCP resource tools. */
+  private resourcesByServer = new Map<string, ResourceSummary[]>()
+  /** Client handle per server so `read_mcp_resource` can call resources/read. */
+  private resourceClients = new Map<string, Client>()
+  /** Disposers of the two generic resource tools, installed on first resource sync. */
+  private resourceToolDisposers: Array<() => void> = []
 
   private onUiToolsChanged?: () => void
   private defaultTimeoutMs?: number
@@ -327,10 +329,11 @@ export class ServerToolManager {
   }
 
   /**
-   * Registers one `read_resource` tool per server so the model can follow a
-   * tool description that says "read resources/read … first" — MCP resources
-   * are not otherwise reachable from the agent. Servers without resources (or
-   * that only publish `ui://` app documents) get no extra tool.
+   * MCP resources are not reachable from the agent on their own, yet many
+   * servers (HCM included) tell the model to read a URI before calling a tool.
+   * Keep one catalog and expose the same two generic tools Claude Code ships
+   * instead of one `read_resource` tool per server:
+   * `list_mcp_resources({ server? })` and `read_mcp_resource({ server, uri })`.
    */
   syncServerResources(serverName: string, client: Client, resources: ResourceSummary[]): void {
     const usable = resources.filter(
@@ -340,78 +343,128 @@ export class ServerToolManager {
         !resource.uri.startsWith('ui://')
     )
     if (usable.length === 0) {
-      this.disposeServerResourceTool(serverName)
+      this.resourcesByServer.delete(serverName)
+      this.resourceClients.delete(serverName)
+      if (this.resourcesByServer.size === 0) {
+        this.disposeResourceTools()
+      }
       return
     }
+    this.resourcesByServer.set(serverName, usable)
+    this.resourceClients.set(serverName, client)
+    this.installResourceTools()
+  }
 
-    const fingerprint = crypto
-      .createHash('sha256')
-      .update(JSON.stringify(usable.map(resource => [resource.uri, resource.name ?? '', resource.description ?? '', resource.mimeType ?? ''])))
-      .digest('hex')
-    const existingDisposer = this.resourceDisposers.get(serverName)
-    if (existingDisposer && this.resourceFingerprints.get(serverName) === fingerprint) {
+  private knownResourceServers(): string[] {
+    return [...this.resourcesByServer.keys()].sort()
+  }
+
+  private installResourceTools(): void {
+    if (this.resourceToolDisposers.length > 0) {
       return
     }
-    if (existingDisposer) {
-      this.disposeServerResourceTool(serverName)
-    }
+    const servers = () => this.knownResourceServers()
 
-    const publicName = publicToolName(serverName, 'read_resource')
-    // A server may already publish a tool with this name; leave the real tool alone.
-    if (this.disposers.get(serverName)?.has(publicName)) {
-      return
-    }
-
-    const listed = usable.slice(0, 50)
-    const lines = listed.map(resource => {
-      const description = (resource.description ?? '').replace(/\s+/g, ' ').trim()
-      const suffix = description.length > 160 ? `${description.slice(0, 157)}...` : description
-      const details = [resource.name, suffix].filter(Boolean).join(' — ')
-      return `- ${resource.uri}${details ? ` — ${details}` : ''}`
-    })
-    const remainder = usable.length - listed.length
-    const description = [
-      `Read a resource published by the "${serverName}" MCP server. Tools on this server may ask you to read one of these URIs before calling them.`,
-      '',
-      'Available resources:',
-      ...lines,
-      ...(remainder > 0 ? [`- (${remainder} more resources not listed; ask the user for the exact URI if needed)`] : []),
-      '',
-      'Call with {"uri": "<one of the URIs above>"}.',
-    ].join('\n')
-
-    const definition = {
-      name: publicName,
-      description,
+    const listDefinition = {
+      name: 'list_mcp_resources',
+      description: [
+        'List the resources published by connected MCP servers. A tool description may ask you to read one of these URIs before calling it.',
+        'Pass `server` to narrow the listing; read one afterwards with `read_mcp_resource`.',
+      ].join('\n'),
       parameters: {
         type: 'object',
         properties: {
-          uri: { type: 'string', description: 'Resource URI, exactly as listed in this tool description.' },
+          server: {
+            type: 'string',
+            description: 'Optional MCP server name. Servers with resources right now: ' + (servers().join(', ') || '(none)') + '.',
+          },
         },
-        required: ['uri'],
         additionalProperties: false,
       },
       output: {
         schema: {
           type: 'object',
-          properties: {
-            content: { type: 'array', items: {} },
-          },
+          properties: { content: { type: 'array', items: {} } },
           required: ['content'],
           additionalProperties: false,
         },
         render: (_args: unknown, value: { content: unknown }) => [{
           type: 'text',
-          text: extractText(value.content, 'read_resource'),
+          text: extractText(value.content, 'list_mcp_resources'),
         }],
       },
       execute: async (args: unknown) => {
-        const uri = typeof args === 'object' && args !== null ? (args as { uri?: unknown }).uri : undefined
-        if (typeof uri !== 'string' || uri.length === 0) {
-          throw new Error('read_resource requires a "uri" string.')
+        const requested = typeof args === 'object' && args !== null ? (args as { server?: unknown }).server : undefined
+        const names = requested === undefined ? servers() : [typeof requested === 'string' ? requested : '']
+        const blocks: string[] = []
+        for (const name of names) {
+          const entries = this.resourcesByServer.get(name)
+          if (!entries) {
+            blocks.push(`- ${name || '(empty)'}: unknown server. Servers with resources: ${servers().join(', ') || '(none)'}`)
+            continue
+          }
+          blocks.push(`- ${name} (${entries.length} resources)`)
+          for (const resource of entries.slice(0, 50)) {
+            const description = (resource.description ?? '').replace(/\s+/g, ' ').trim()
+            const suffix = description.length > 160 ? `${description.slice(0, 157)}...` : description
+            const details = [resource.name, suffix].filter(Boolean).join(' - ')
+            blocks.push(`  - ${resource.uri}${details ? ` - ${details}` : ''}`)
+          }
+          if (entries.length > 50) {
+            blocks.push(`  - (${entries.length - 50} more resources not listed; pass the exact URI you saw)`)
+          }
         }
-        if (!usable.some(resource => resource.uri === uri)) {
-          throw new Error(`Unknown resource "${uri}" on server "${serverName}". Available: ${usable.slice(0, 10).map(resource => resource.uri).join(', ')}`)
+        return { content: [{ type: 'text', text: blocks.join('\n') || 'No MCP resources available.' }] }
+      },
+    }
+
+    const readDefinition = {
+      name: 'read_mcp_resource',
+      description: [
+        'Read one resource from a connected MCP server (same shape as Claude Code’s ReadMcpResource).',
+        'Call `list_mcp_resources` first if you do not know the exact URI.',
+      ].join('\n'),
+      parameters: {
+        type: 'object',
+        properties: {
+          server: {
+            type: 'string',
+            description: 'MCP server name. Servers with resources right now: ' + (servers().join(', ') || '(none)') + '.',
+          },
+          uri: { type: 'string', description: 'Resource URI, exactly as published by that server.' },
+        },
+        required: ['server', 'uri'],
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { content: { type: 'array', items: {} } },
+          required: ['content'],
+          additionalProperties: false,
+        },
+        render: (_args: unknown, value: { content: unknown }) => [{
+          type: 'text',
+          text: extractText(value.content, 'read_mcp_resource'),
+        }],
+      },
+      execute: async (args: unknown) => {
+        const raw = typeof args === 'object' && args !== null ? (args as { server?: unknown; uri?: unknown }) : {}
+        const serverName = typeof raw.server === 'string' ? raw.server : ''
+        const uri = typeof raw.uri === 'string' ? raw.uri : ''
+        if (!serverName || !uri) {
+          throw new Error('read_mcp_resource requires a "server" and a "uri" string.')
+        }
+        const entries = this.resourcesByServer.get(serverName)
+        if (!entries) {
+          throw new Error(`Unknown MCP server "${serverName}". Servers with resources: ${servers().join(', ') || '(none)'}`)
+        }
+        if (!entries.some(resource => resource.uri === uri)) {
+          throw new Error(`Server "${serverName}" did not publish resource "${uri}". Available: ${entries.slice(0, 10).map(resource => resource.uri).join(', ')}`)
+        }
+        const client = this.resourceClients.get(serverName)
+        if (!client) {
+          throw new Error(`Server "${serverName}" is not connected.`)
         }
         const result = await client.readResource({ uri })
         const content = (result.contents ?? []).map(item => {
@@ -431,22 +484,24 @@ export class ServerToolManager {
       },
     }
 
-    const disposer = this.toolsService.register(definition)
-    this.resourceDisposers.set(serverName, disposer)
-    this.resourceFingerprints.set(serverName, fingerprint)
+    for (const definition of [listDefinition, readDefinition]) {
+      try {
+        this.resourceToolDisposers.push(this.toolsService.register(definition))
+      } catch (error) {
+        console.error(`mcp-apps: failed to register ${definition.name}:`, error)
+      }
+    }
   }
 
-  private disposeServerResourceTool(serverName: string): void {
-    const disposer = this.resourceDisposers.get(serverName)
-    if (disposer) {
+  private disposeResourceTools(): void {
+    for (const dispose of this.resourceToolDisposers) {
       try {
-        disposer()
+        dispose()
       } catch {
         // Ignored
       }
-      this.resourceDisposers.delete(serverName)
     }
-    this.resourceFingerprints.delete(serverName)
+    this.resourceToolDisposers = []
   }
 
   evictServer(serverName: string): void {
@@ -458,7 +513,11 @@ export class ServerToolManager {
       }
     }
     this.sessionStore.evictServer?.(serverName)
-    this.disposeServerResourceTool(serverName)
+    this.resourcesByServer.delete(serverName)
+    this.resourceClients.delete(serverName)
+    if (this.resourcesByServer.size === 0) {
+      this.disposeResourceTools()
+    }
     const serverDisposers = this.disposers.get(serverName)
     if (serverDisposers) {
       for (const [, dispose] of serverDisposers.entries()) {
@@ -484,10 +543,13 @@ export class ServerToolManager {
 
   disposeAll(): void {
     this.taskStore?.dispose()
-    const serverNames = new Set([...this.disposers.keys(), ...this.resourceDisposers.keys()])
+    const serverNames = new Set([...this.disposers.keys(), ...this.resourcesByServer.keys()])
     for (const serverName of serverNames) {
       this.evictServer(serverName)
     }
+    this.disposeResourceTools()
+    this.resourcesByServer.clear()
+    this.resourceClients.clear()
     this.uiTools.clear()
     this.fingerprints.clear()
     this.rawTools.clear()
