@@ -457,25 +457,16 @@ export class ServerToolManager {
         if (!serverName || !uri) {
           throw new Error('read_mcp_resource requires a "server" and a "uri" string.')
         }
-        let entries = this.resourcesByServer.get(serverName)
-        if (!entries) {
+        if (!this.resourcesByServer.has(serverName)) {
           throw new Error(`Unknown MCP server "${serverName}". Servers with resources: ${servers().join(', ') || '(none)'}`)
         }
         const client = this.resourceClients.get(serverName)
         if (!client) {
           throw new Error(`Server "${serverName}" is not connected.`)
         }
-        // Servers without resources/list_changed never tell us about new URIs, so
-        // consult the live server before rejecting a URI the cache does not know.
-        if (!entries.some(resource => resource.uri === uri)) {
-          const live = await this.fetchLiveResources(serverName, client)
-          if (live) {
-            entries = live
-          }
-        }
-        if (!entries.some(resource => resource.uri === uri)) {
-          throw new Error(`Server "${serverName}" did not publish resource "${uri}". Available: ${entries.slice(0, 10).map(resource => resource.uri).join(', ')}`)
-        }
+        // Read straight through, like Claude Code's ReadMcpResource: the server
+        // owns its catalog, so a newly published URI does not need a relisting
+        // round trip before it can be read.
         const result = await client.readResource({ uri })
         const content = (result.contents ?? []).map(item => {
           if (typeof (item as { text?: unknown }).text === 'string') {

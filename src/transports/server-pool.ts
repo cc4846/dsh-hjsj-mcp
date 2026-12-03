@@ -620,6 +620,12 @@ export class ServerPool {
   private async refreshResources(serverName: string, client: Client): Promise<void> {
     let resources: ResourceSummary[] = []
     try {
+      // Resources are an optional capability: never call resources/list on a
+      // server that did not declare it (HCM, for one, only declares tools).
+      if (!client.getServerCapabilities()?.resources) {
+        this.toolManager.syncServerResources(serverName, client, [])
+        return
+      }
       const resourcesResult = await client.listResources()
       resources = (resourcesResult.resources ?? []).map(resource => ({
         uri: resource.uri,
