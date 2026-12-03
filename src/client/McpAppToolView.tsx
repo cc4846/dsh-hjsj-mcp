@@ -19,6 +19,13 @@ export interface McpAppToolViewProps {
   tool: UiToolInfo
   connection: ClientConnectionRpc
   block: ToolCallViewProps['block']
+  /**
+   * True when several tools of the same server share this UI resource, i.e. the
+   * server exposes one generic App for many tools (HCM's pattern) and expects the
+   * result to decide whether there is anything to show. Tools that own a
+   * dedicated App always render.
+   */
+  requiresResultViews?: boolean
 }
 
 interface SettledAppCall {
@@ -28,6 +35,25 @@ interface SettledAppCall {
   sessionToken?: string
   arguments: Record<string, unknown>
   result: unknown
+}
+
+/**
+ * HCM (and others) attach a UI resource to every model-facing tool and let the
+ * result decide: when the call produced no view, the generic App has nothing to
+ * render and the host should keep its plain tool output instead.
+ */
+export function resultHasViews(result: unknown): boolean {
+  if (typeof result !== 'object' || result === null) return false
+  const payload = result as Record<string, unknown>
+  const structured = payload.structuredContent
+  for (const candidate of [structured, payload]) {
+    if (typeof candidate !== 'object' || candidate === null) continue
+    const views = (candidate as { views?: unknown }).views
+    if (Array.isArray(views) && views.length > 0) return true
+    const ids = (candidate as { viewResourceIds?: unknown }).viewResourceIds
+    if (Array.isArray(ids) && ids.length > 0) return true
+  }
+  return false
 }
 
 interface ResourceData {
@@ -241,7 +267,7 @@ export function createBridgeLifecycle(options: BridgeLifecycleOptions): BridgeLi
   }
 }
 
-export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps) {
+export function McpAppToolView({ tool, connection, block, requiresResultViews = false }: McpAppToolViewProps) {
   const t = useTranslate()
   const [localExpanded, setLocalExpanded] = useState(true)
   const isExpanded = localExpanded
@@ -623,6 +649,12 @@ export function McpAppToolView({ tool, connection, block }: McpAppToolViewProps)
         {t('view.loadingApp')}
       </div>
     )
+  }
+
+  // A result without views means this tool did not ask for an App surface; let
+  // the host render its normal tool output instead of an empty interactive card.
+  if (requiresResultViews && !resultHasViews(call.result)) {
+    return null
   }
 
   const allowAttr = typeof buildAllowAttribute === 'function' ? buildAllowAttribute(resource.permissions) : undefined

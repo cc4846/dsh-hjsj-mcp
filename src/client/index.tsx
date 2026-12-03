@@ -91,8 +91,16 @@ export function apply(ctx: ClientContext) {
         if (!currentTools.has(name)) unregisterView(name)
       }
 
+      // Count how many tools share each resource: a generic App reused by many
+      // tools (HCM's rich-view resource) only renders when the result has views.
+      const resourceUseCounts = new Map<string, number>()
+      for (const candidate of currentTools.values()) {
+        resourceUseCounts.set(candidate.resourceUri, (resourceUseCounts.get(candidate.resourceUri) ?? 0) + 1)
+      }
+
       for (const [name, tool] of currentTools) {
-        const fingerprint = JSON.stringify([tool.rawName, tool.resourceUri, tool.serverName])
+        const requiresResultViews = (resourceUseCounts.get(tool.resourceUri) ?? 0) > 1
+        const fingerprint = JSON.stringify([tool.rawName, tool.resourceUri, tool.serverName, requiresResultViews])
         const registered = registeredViews.get(name)
         if (registered?.fingerprint === fingerprint) continue
         if (registered) unregisterView(name)
@@ -106,6 +114,7 @@ export function apply(ctx: ClientContext) {
               {...props}
               tool={tool}
               connection={connection}
+              requiresResultViews={requiresResultViews}
             />
           ))
         }), `mcp-apps: ${tool.publicName} view`)
