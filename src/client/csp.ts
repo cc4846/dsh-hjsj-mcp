@@ -117,6 +117,16 @@ export function buildDynamicCsp(
   ].join('; ')
 }
 
+/** Id and rules of the host stylesheet injected into every app document. */
+export const HOST_STYLE_ID = 'mcp-apps-host-styles'
+
+/**
+ * The card's height is carried by the iframe, so scrollbars inside the app are
+ * chrome without a purpose: the wheel and trackpad still scroll the content.
+ */
+export const HOST_STYLE_CSS =
+  'html,body,*{scrollbar-width:none}html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{width:0;height:0}'
+
 export function withContentSecurityPolicy(
   html: string,
   csp?: Record<string, string[]>,
@@ -124,6 +134,7 @@ export function withContentSecurityPolicy(
 ): string {
   const policy = buildDynamicCsp(csp, permissions)
   const metaTag = `<meta http-equiv="Content-Security-Policy" content="${escapeAttribute(policy)}">`
+  const styleTag = `<style id="${HOST_STYLE_ID}">${HOST_STYLE_CSS}</style>`
 
   if (typeof DOMParser !== 'undefined') {
     const parser = new DOMParser()
@@ -131,10 +142,15 @@ export function withContentSecurityPolicy(
     const meta = doc.createElement('meta')
     meta.httpEquiv = 'Content-Security-Policy'
     meta.content = policy
+    const style = doc.createElement('style')
+    style.id = HOST_STYLE_ID
+    style.textContent = HOST_STYLE_CSS
     if (doc.head.firstChild) {
       doc.head.insertBefore(meta, doc.head.firstChild)
+      doc.head.insertBefore(style, meta.nextSibling)
     } else {
       doc.head.appendChild(meta)
+      doc.head.appendChild(style)
     }
     return '<!DOCTYPE html>\n' + doc.documentElement.outerHTML
   }
@@ -145,12 +161,13 @@ export function withContentSecurityPolicy(
   // HTML parser hoists a leading <meta> into <head> before any script can
   // run, so prepending it at the very start of the document is sufficient
   // and cannot be bypassed by anything appearing later in the markup.
+  const prefix = metaTag + styleTag
   const doctypeMatch = html.match(/^\s*<!doctype[^>]*>/i)
   if (doctypeMatch) {
     const [doctype] = doctypeMatch
-    return html.slice(0, doctype.length) + metaTag + html.slice(doctype.length)
+    return html.slice(0, doctype.length) + prefix + html.slice(doctype.length)
   }
-  return metaTag + html
+  return prefix + html
 }
 
 function escapeAttribute(value: string): string {

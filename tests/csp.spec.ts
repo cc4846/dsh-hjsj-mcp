@@ -146,6 +146,12 @@ describe('CSP meta injection hardening against hostile HTML', () => {
     })
   })
 
+  it('injects the host stylesheet that hides inner scrollbars', () => {
+    const result = withContentSecurityPolicy('<!doctype html><html><head></head><body></body></html>')
+    expect(result).toContain('id="mcp-apps-host-styles"')
+    expect(result).toContain('scrollbar-width:none')
+  })
+
   describe('DOMParser path', () => {
     const parserDom = new JSDOM('')
 
