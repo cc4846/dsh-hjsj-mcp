@@ -1,60 +1,57 @@
-# dsh-mcp-apps
+# dsh-hjsj-mcp
 
 [English](README.md) | 简体中文
 
-[![npm](https://img.shields.io/npm/v/dsh-mcp-apps.svg?style=flat-square)](https://www.npmjs.com/package/dsh-mcp-apps)
-[![Downloads](https://img.shields.io/npm/dw/dsh-mcp-apps.svg?style=flat-square)](https://www.npmjs.com/package/dsh-mcp-apps)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-blue.svg?style=flat-square&logo=typescript)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-18.3-61dafb.svg?style=flat-square&logo=react)](https://react.dev/)
 [![Cordis](https://img.shields.io/badge/Cordis-v4.0-7952b3.svg?style=flat-square)](https://cordis.moe/)
-[![CI](https://github.com/katticot/dsh-mcp-apps/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/katticot/dsh-mcp-apps/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
 
-**DeepSeek Harness MCP Apps 插件 —— 在 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) Web 对话中，以沙箱 iframe 渲染交互式 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)（SEP-1865），并内置 MCP Servers 管理界面、Elicitation、Tasks 与 OAuth。**
+**HCM（华建数智）定制版，fork 自 [dsh-mcp-apps](https://github.com/katticot/dsh-mcp-apps)。** 在 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 网页聊天里把 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)（SEP-1865）渲染成沙箱 iframe，并内置 MCP Servers 管理界面、Elicitation、Tasks 与 OAuth。
 
-![DSH Web 对话中渲染的 MCP App](docs/screenshots/hero-mcp-app.png)
-*在 DSH 对话中内联渲染的示例（fixture）MCP App（**Refresh** 需先启用 `allowAppToolCalls`）。*
+相对上游，这个 fork 补了三处 HCM MCP 服务需要的能力：
 
-[快速开始](#快速开始) · [体验 Demo](#体验-demo-服务器) · [功能对比](#功能对比) · [配置与使用示例](docs/configuration.md) · [安全模型](docs/security.md) · [兼容性](docs/dsh-compatibility.md) · [故障排查](#故障排查)
+- **`ui/open-link` 支持**：App 可以请求宿主在新标签页打开经校验的 `http(s)` 链接；宿主声明 `openLinks` 能力，URL 不合法或 `window.open` 失败时返回 `{ isError: true }`。
+- **App CSP 允许回环 `http`/`ws`**：本地 Vite 开发服务器（`http://127.0.0.1:5173`）也能内嵌；明文源只对回环主机放行。
+- **OAuth 请求带上自定义请求头**：需要静态头（租户 id、应用 id、网关 token）的服务器，在发现、DCR、授权、换 token 全流程都会带上该头；授权服务器跨源时可开 `oauth.forwardHeaders`。
+
+![DSH 聊天里渲染的 MCP App](docs/screenshots/hero-mcp-app.png)
+*示例 MCP App 内嵌在 DSH 聊天中（**Refresh** 按钮需要开启 `allowAppToolCalls`）。*
+
+[快速开始](#快速开始) · [体验 Demo](#体验-demo-服务器) · [能力对比](#能力对比) · [配置与示例](docs/configuration.md) · [安全模型](docs/security.md) · [兼容性](docs/dsh-compatibility.md) · [故障排查](#故障排查)
 
 ---
 
-## 核心特性
+## 功能
 
-- **交互式 MCP Apps（`ui://`）**：渲染声明了 `_meta.ui.resourceUri` 的工具（[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)，SEP-1865），以沙箱 iframe 呈现，自动生成 CSP，带 `Interactive App` 标识与防折叠处理。明文 `http`/`ws` 源只允许回环地址（`localhost`、`127.0.0.1`、`::1`），便于嵌入本地开发服务器。
-- **内置 MCP Servers 管理界面**：在 **Plugins → MCP Servers**（或 **Plugins → `dsh-mcp-apps`**）中直接添加、探测、编辑、热重载与查看远程 MCP 服务器，无需重启 DSH。
-- **应用操作（`tools/call` 与 `ui/message`）**：通过 `allowAppToolCalls`（默认 `'deny'`）与 `allowAppMessages`（默认 `'approve'`，附带来源标记与限流）按服务器分别管控。
-- **宿主打开链接（`ui/open-link`）**：App 可请求宿主在新标签页打开经过校验的 `http(s)` 链接；宿主声明 `openLinks` 能力，URL 被拒绝或 `window.open` 失败时返回 `{ isError: true }`。
-- **MCP Elicitation（`form` + `url`）**：以全局浮层（`shell.overlay`）支持 [MCP Elicitation（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) 请求，并在收到 `-32042`（`UrlElicitationRequired`）时自动重试一次。
-- **需显式启用的 MCP Tasks**：支持 [MCP Tasks（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)（`enableTasks: true`），实时显示任务状态，每个任务均可 **Cancel**。
-- **原生 OAuth**：浏览器 PKCE + DCR（[MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)），以及机器对机器（M2M）的 [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials)（`io.modelcontextprotocol/oauth-client-credentials`、`client_secret_basic`）。配置的 `headers` 会随同源 OAuth 请求一起发送（授权服务器跨源时用 `oauth.forwardHeaders`）。
-- **无头环境安全**：在 `tui`/`headless` profile 下同样注册宿主侧 MCP 工具（不强制要求 `webServer`）。
+- **交互式 MCP Apps（`ui://`）**：把声明了 `_meta.ui.resourceUri` 的工具（[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)，SEP-1865）渲染为沙箱 iframe，自动生成 CSP、带 `Interactive App` 标记与防塌陷行为。明文 `http`/`ws` 源只对回环主机放行，本地开发服务器可以直接内嵌。
+- **内置 MCP Servers 管理界面**：在 **插件 → MCP Servers** 里添加、探测、编辑、热重载、查看远端 MCP 服务器，无需重启 DSH。
+- **App 动作（`tools/call` 与 `ui/message`）**：按服务器开关 `allowAppToolCalls`（默认 `'deny'`）与 `allowAppMessages`（默认 `'approve'`，带来源标记与频率限制）。
+- **宿主链接跳转（`ui/open-link`）**：App 可请求宿主在新标签页打开经校验的 `http(s)` 链接；宿主声明 `openLinks`，URL 被拒或 `window.open` 失败时返回 `{ isError: true }`。
+- **MCP Elicitation（`form` + `url`）**：支持 [MCP Elicitation（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) 的表单/URL 提示（宿主级遮罩），并在 `-32042`（`UrlElicitationRequired`）时自动重试一次。
+- **可选的 MCP Tasks**：支持 [MCP Tasks（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks)（`enableTasks: true`），带实时状态与逐个任务的 **取消**。
+- **原生 OAuth**：浏览器 PKCE + DCR（[MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)）与机器对机器的 [OAuth Client Credentials](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials)（`io.modelcontextprotocol/oauth-client-credentials`、`client_secret_basic`）。配置的 `headers` 会带在同源 OAuth 请求上；授权服务器跨源时用 `oauth.forwardHeaders: true` 一并转发。
+- **无头环境可用**：在 `tui`/`headless` profile 上也会注册宿主侧 MCP 工具（不硬依赖 `webServer`）。
 
-## 功能对比
+## 能力对比
 
-| 能力 | `dsh-mcp-apps`（本插件） | `@deepseek-ai/dsh-mcp-client` |
+| 能力 | `dsh-hjsj-mcp`（本插件） | `@deepseek-ai/dsh-mcp-client` |
 | :--- | :---: | :---: |
-| 交互式 MCP Apps（`ui://` SEP-1865） | 支持 | 不支持 |
-| 内置 MCP Servers 管理界面（热重载） | 支持 | 不支持 |
-| 原生 OAuth（PKCE + DCR + M2M） | 支持 | 不支持 |
-| MCP Elicitation（`form` + `url` + `-32042`） | 支持 | 不支持 |
-| MCP Tasks（`enableTasks` + 取消） | 支持 | 不支持 |
-| 按服务器管控应用操作 | 支持 | 不适用 |
-| Headless / `tui` profile 安全 | 支持 | 支持 |
-| 适配 DSH `^0.2.1-rc.5` | 支持 | 支持 |
-
-对比对象为 `@deepseek-ai/dsh-mcp-client` `0.2.1-rc.5`，即与本插件 DSH peer 版本范围相匹配的版本；`0.2.2-rc.5`（npm `next`）同样缺少上述能力。核对日期 2026-12-02。
+| 交互式 MCP Apps（`ui://` SEP-1865） | 有 | 无 |
+| 宿主链接跳转（`ui/open-link`） | 有 | 无 |
+| App CSP 允许回环开发服务器 | 有 | 无 |
+| OAuth 请求携带自定义请求头 | 有 | 无 |
+| 内置 MCP Servers 界面（热重载） | 有 | 无 |
+| 原生 OAuth（PKCE + DCR + M2M） | 有 | 无 |
+| MCP Elicitation（`form` + `url` + `-32042`） | 有 | 无 |
+| MCP Tasks（`enableTasks` + 取消） | 有 | 无 |
+| 按服务器控制 App 动作 | 有 | 不适用 |
+| 无头 / `tui` profile 可用 | 有 | 有 |
 
 ## 环境要求
 
-- Node.js `>= 22`，Cordis `>= 4.0.2`
-- `0.2.5+` 需要 DSH `^0.2.1-rc.5`（`>=0.2.1-rc.5 <0.3.0`）；iframe UI 需使用 `web` profile。详见 [docs/dsh-compatibility.md](docs/dsh-compatibility.md)。
-
-| `dsh-mcp-apps` | 所需 DSH 版本 |
-| :--- | :--- |
-| `0.2.5+` | `^0.2.1-rc.5`（`>=0.2.1-rc.5 <0.3.0`） |
-| `0.2.2` – `0.2.4` | `^0.1.7-rc.2`（`>=0.1.7-rc.2 <0.2.0`） |
-| `<= 0.2.1` | `0.1.5-rc.x` |
+- Node.js `>= 22`、Cordis `>= 4.0.2`
+- DSH **0.3.x**，且使用 `web` profile 才有 iframe UI 渲染。`peerDependencies` 仍声明上游的 `^0.2.1-rc.5` 区间；本 fork 的开发和验证环境是 DSH 0.3.x。详见 [docs/dsh-compatibility.md](docs/dsh-compatibility.md)。
 
 ---
 
@@ -62,31 +59,35 @@
 
 ### 1. 安装插件
 
-在 DSH Harness 中打开 **Plugins** → **+ Add plugin**，输入 `dsh-mcp-apps`（Official npm registry），点击 **Install**：
+本 fork **没有发布到 npm 仓库**，直接从 GitHub 安装：
 
-![Plugins 导航](docs/screenshots/dsh-plugins-nav.png)
+在 DSH 里打开 **插件 → + Add plugin**，输入 `github:cc4846/dsh-hjsj-mcp`，点 **Install**：
 
-![Add plugin 对话框](docs/screenshots/dsh-add-plugin-dialog.png)
+![插件入口](docs/screenshots/dsh-plugins-nav.png)
 
-也可以通过 DSH CLI 安装：
+或用 DSH CLI：
 
 ```bash
-pnpm dlx @deepseek-ai/dsh@0.2.1-rc.5 plugin --profile web add dsh-mcp-apps
+dsh plugin --profile desktop add github:cc4846/dsh-hjsj-mcp
 ```
 
-`dsh-mcp-apps` 是自激活的 DSH bundle（`id: mcp-apps`），无需手动添加 `insert:` 条目。
+> 宿主在安装前会先检查 GitHub 连通性。网络到 GitHub 较慢（代理、TLS 后端、公司网关）时，把 profile 的 `cordis.patch.yml` 里 plugin-manager 的 `githubConnectionTimeoutMs`（默认 `5000`）调大；否则安装会停在 `step: 'check'`，profile 不会改动。
+
+`dsh-hjsj-mcp` 是自激活的 DSH bundle（patch id 为 `mcp-apps`），不需要手写 `insert:`。
 
 ### 2. 添加 MCP 服务器
 
-**通过 DSH 界面（推荐用于远程服务器）：**
+**通过 DSH 界面（远端服务器推荐）：**
 
-1. 打开 **Plugins → MCP Servers**（或 **Plugins → `dsh-mcp-apps`**）。
-2. 点击 **Add server**，粘贴远程 MCP 端点 URL（`streamable-http` 或 `sse`）。
-3. DSH 自动探测传输方式与鉴权模式（`None`、`Header`、`OAuth` 或 `M2M`），保存到 `~/.dsh/mcp-apps/servers.json` 并立即连接，无需重启。
+1. 打开 **插件 → MCP Servers**。
+2. 点 **Add server**，粘贴远端 MCP 端点 URL（`streamable-http` 或 `sse`）。
+3. DSH 会自动探测传输方式与认证方式（`None`、`Header`、`OAuth`、`M2M`），保存到 `~/.dsh/mcp-apps/servers.json` 并立即连接，无需重启。
 
-**通过 YAML（用于本地 `stdio` 服务器或更高权限的策略）：**
+除 `None` 外的每种认证方式都保留请求头编辑器，所以「OAuth 保护 + 静态请求头（如 `X-MCP-APP-ID`）」可以在同一个弹窗里配完。授权服务器与 MCP 端点不同源时，勾选 *Send these headers to the authorization server too*（即 `oauth.forwardHeaders`）。
 
-在 `~/.dsh/profiles/web/cordis.patch.yml` 中添加一个指向 `id: mcp-apps` 的纯补丁（不要写 `insert:`）：
+**通过 YAML（本地 `stdio` 服务器或需要高级策略时）：**
+
+在 `~/.dsh/profiles/desktop/cordis.patch.yml` 里加一条针对 `id: mcp-apps` 的 patch（不要写 `insert:`）：
 
 ```yaml
 - id: mcp-apps
@@ -95,37 +96,40 @@ pnpm dlx @deepseek-ai/dsh@0.2.1-rc.5 plugin --profile web add dsh-mcp-apps
       my-server:
         transport: streamable-http
         url: 'https://your-mcp-server.example.com/mcp'
+        headers:
+          X-MCP-APP-ID: HRAI
+        oauth: false
 ```
 
-`stdio`、`${VAR}` 密钥（`allowedVars`）、OAuth PKCE / `client_credentials`、Elicitation、Tasks 以及完整配置参考，见 [docs/configuration.md](docs/configuration.md)。
+`stdio`、`${VAR}` 密钥（`allowedVars`）、OAuth PKCE / `client_credentials` / `forwardHeaders`、Elicitation、Tasks 以及完整配置参考见 [docs/configuration.md](docs/configuration.md)。
 
-### 3. 运行与验证
+### 3. 运行验证
 
-如果通过 YAML 添加了服务器，请重启 DSH（`pnpm dlx @deepseek-ai/dsh@0.2.1-rc.5 web`）。然后调用一个在定义中声明了 `_meta.ui.resourceUri`（`ui://...`）的工具，它会以 **Interactive App** 标识内联渲染。
+通过 YAML 添加的服务器需要重启 DSH。然后调用一个声明了 `_meta.ui.resourceUri`（`ui://...`）的工具——它会以内嵌卡片渲染，并带 **Interactive App** 标记。
 
-| Elicitation 浮层（`form` / `url`） | 服务器状态、任务与 OAuth |
+| Elicitation 遮罩（`form` / `url`） | 服务器状态、任务与 OAuth |
 | :---: | :---: |
-| ![Elicitation 浮层](docs/screenshots/elicitation-overlay.png) | ![服务器状态与进行中的任务](docs/screenshots/plugins-status-tasks.png) |
+| ![Elicitation 遮罩](docs/screenshots/elicitation-overlay.png) | ![服务器状态与任务](docs/screenshots/plugins-status-tasks.png) |
 
 ### 体验 Demo 服务器
 
-托管的 Demo 服务器覆盖 0.3.0 的全部三项新特性，无需自己编写服务器：OAuth `client_credentials`、表单 + URL + 带外（-32042）Elicitation，以及带实时状态和取消功能的任务增强调用。
+托管 Demo 覆盖 OAuth `client_credentials`、表单/URL/带外（-32042）Elicitation，以及带实时状态与取消的任务调用。
 
-1. **Plugins → MCP Servers → Add server**，粘贴 `https://dsh-demo-all-in-one.keita-atticot.workers.dev/mcp`。
-2. DSH 会将其探测为 **M2M**；输入 client id `demo-client` 与 secret `demo-secret`。
-3. 让 Agent 调用以下工具：
+1. **插件 → MCP Servers → Add server**，粘贴 `https://dsh-demo-all-in-one.keita-atticot.workers.dev/mcp`。
+2. DSH 会探测为 **M2M**；填 client id `demo-client`、secret `demo-secret`。
+3. 在对话里调用这些工具：
 
 | 工具 | 演示内容 |
 | --- | --- |
-| `demo_form_elicit` | 表单浮层，包含 string、email、integer、boolean、`oneOf`、`anyOf`、date 与 date-time 字段 |
-| `demo_url_elicit` | 带内 URL 浮层；由服务器提供的 `/connect` 页面关闭 |
-| `demo_oob_auth` | 服务器返回 `-32042`（需要 URL elicitation）；完成授权后重试 |
-| `reset_oob_auth` | 让 `demo_oob_auth` 再次以 `-32042` 失败 |
-| `demo_long_task` | 任务增强调用，带实时 `statusMessage` 与可用的 **Cancel** |
-| `demo_optional_task` | `taskSupport: optional` 路由 —— 宿主对调用做任务增强时即作为任务执行 |
-| `expire_token` | 吊销令牌（本地服务器吊销全部令牌；托管服务器仅吊销调用者的令牌）；下一次调用返回 `401`，DSH 会重新获取令牌 |
+| `demo_form_elicit` | 表单遮罩：string、email、integer、boolean、`oneOf`、`anyOf`、date、date-time |
+| `demo_url_elicit` | 带内 URL 遮罩；`/connect` 页面完成后关闭 |
+| `demo_oob_auth` | 返回 `-32042`（需要 URL 授权），授权后重试 |
+| `reset_oob_auth` | 让 `demo_oob_auth` 重新以 `-32042` 失败 |
+| `demo_long_task` | 任务调用：实时 `statusMessage` 与可用的 **取消** |
+| `demo_optional_task` | `taskSupport: optional` 路由：宿主增强调用时才走任务 |
+| `expire_token` | 吊销 token；下次调用得到 `401` 并由 DSH 重新获取 |
 
-这是一个**公开 Demo**：授权服务器是模拟实现（固定 client id/secret、300 秒令牌、`/connect` 无需认证），请勿用于任何私密数据。托管服务器没有 `POST /admin/revoke-tokens`（本地服务器有）；可用 `expire_token` 体验令牌被吊销的效果。也可以自行运行：`node scripts/demo-all-in-one-server.mjs` 会在 `127.0.0.1:4321` 上启动同一服务器；或将 [deploy/cloudflare-demo](deploy/cloudflare-demo) 部署到你自己的 Cloudflare 账号（本地用 `npx wrangler dev`，托管用 `npx wrangler deploy`）。
+这是**公开 Demo**：授权服务器是 mock（固定 client id/secret、300 秒 token、`/connect` 无鉴权），不要放任何私密数据。也可以本地跑：`node scripts/demo-all-in-one-server.mjs` 会在 `127.0.0.1:4321` 提供同一套服务。
 
 ---
 
@@ -133,42 +137,45 @@ pnpm dlx @deepseek-ai/dsh@0.2.1-rc.5 plugin --profile web add dsh-mcp-apps
 
 ```mermaid
 flowchart LR
-  chat["DSH Web Chat<br/>(McpAppToolView)"] <-->|"postMessage<br/>AppBridge"| iframe["Sandboxed iframe<br/>(ui:// MCP App)"]
-  chat <-->|"RPC + resource fetch<br/>(/api/mcp-apps/*)"| host["dsh-mcp-apps Host<br/>(ServerPool / Brokers)"]
-  ui["Elicitation Overlay<br/>& MCP Servers UI"] <-->|"RPC + poll"| host
-  host <-->|"stdio / HTTP / OAuth<br/>Elicitation / Tasks"| mcp["MCP Servers"]
+  chat["DSH Web Chat<br/>(McpAppToolView)"] <-->|"postMessage<br/>AppBridge"| iframe["沙箱 iframe<br/>(ui:// MCP App)"]
+  chat <-->|"RPC + 资源拉取<br/>(/api/mcp-apps/*)"| host["dsh-hjsj-mcp 宿主<br/>(ServerPool / Brokers)"]
+  ui["Elicitation 遮罩<br/>与 MCP Servers 界面"] <-->|"RPC + 轮询"| host
+  host <-->|"stdio / HTTP / OAuth<br/>Elicitation / Tasks"| mcp["MCP 服务器"]
 ```
 
-完整内部实现（CSP 生成、握手缓冲、工具指纹、防折叠）见 [docs/how-it-works.md](docs/how-it-works.md)。
+CSP 合成、握手缓冲、工具指纹、防塌陷等内部细节见 [docs/how-it-works.md](docs/how-it-works.md)。
 
 ## 文档
 
-- **[配置与使用示例](docs/configuration.md)**（英文）—— UI 与 YAML 对比、`stdio`、OAuth PKCE 与 `client_credentials`、Elicitation、Tasks、完整配置参考，以及从 `<= 0.2.2` 迁移。
-- **[安全模型](docs/security.md)**（英文）—— 反向工具调用、`ui/message` 来源标记与限制、Elicitation 校验、MCP Tasks 限制，以及 UI `servers.json` 的边界。
-- **[DSH 兼容性](docs/dsh-compatibility.md)**（英文）—— peer 版本范围、宿主服务契约与 slot 要求。
-- **[工作原理](docs/how-it-works.md)**（英文）—— 架构与运行时内部实现。
+- **[配置与示例](docs/configuration.md)** — 界面 vs YAML、`stdio`、OAuth PKCE 与 `client_credentials`、`forwardHeaders`、Elicitation、Tasks 及完整配置参考。
+- **[安全模型](docs/security.md)** — 反向工具调用、`ui/message` 来源与边界、Elicitation 校验、MCP Tasks 限制、UI `servers.json` 边界。
+- **[DSH 兼容性](docs/dsh-compatibility.md)** — peer 区间、宿主服务契约、slot 要求。
+- **[工作原理](docs/how-it-works.md)** — 架构与运行时内部。
 
 ## 故障排查
 
-- **工具出现两次**：不要在 `@deepseek-ai/dsh-mcp-client` 和 `dsh-mcp-apps` 中同时注册同一个 MCP 服务器。
-- **`${VAR}` 没有展开**：`DSH_*`、形似密钥的变量名（`KEY`/`PASSWORD`/`SECRET`/`TOKEN`）以及 agent socket 默认被拦截，除非列在该服务器的 `allowedVars` 中（仅限 YAML）。
-- **应用按钮无反应**：`allowAppToolCalls` 默认为 `'deny'`。设为 `'approve'`（需要有进行中的 agent 回合）或 `'allow'`（仅限 YAML）。
-- **远程连接被拒绝**：明文 `http://` 仅允许回环地址（`localhost`、`127.0.0.1`、`::1`）；其他地址请使用 `https://`。
-- **加载时插件重复导致崩溃**：删除 `dsh-mcp-apps` 遗留的 `- insert:` 块（见[从 0.2.2 或更早版本迁移](docs/configuration.md#migrating-from-022-or-earlier)，英文），并用 `pnpm dlx @deepseek-ai/dsh@0.2.1-rc.5 --profile web --dump-config` 验证。
-- **peer 不兼容错误**：`0.2.5+` 需要 DSH `^0.2.1-rc.5`；请按上方表格匹配插件与 DSH 版本。
-- **OAuth 弹窗失败**：默认情况下登录回调由本机的回环监听器完成，因此只有在 DSH 主机上的浏览器中才能成功；从其他设备使用 DSH 时，请在 YAML 中设置 `externalUrl`，并确保该浏览器能访问它。PKCE verifier 10 分钟后过期。如果回调地址变了，请清除 `~/.dsh/mcp-apps/oauth/<server>.json`。
+- **工具出现两次**：不要把同一个 MCP 服务器同时注册到 `@deepseek-ai/dsh-mcp-client` 和 `dsh-hjsj-mcp`。
+- **`${VAR}` 没展开**：`DSH_*`、密钥形状的名字（`KEY`/`PASSWORD`/`SECRET`/`TOKEN`）和 agent socket 默认被拦截，需要写在该服务器的 `allowedVars` 里（仅 YAML）。
+- **App 按钮没反应**：`allowAppToolCalls` 默认 `'deny'`；改成 `'approve'`（需要正在进行的 agent 回合）或 `'allow'`（仅 YAML）。
+- **App 请求打开链接但没打开**：宿主需要声明 `openLinks`（本 fork 已声明）；若标签页被拦，请允许 DSH 弹出窗口。
+- **远端连接被拒**：明文 `http://` 只允许回环（`localhost`、`127.0.0.1`、`::1`），其它一律用 `https://`。
+- **OAuth 登录在 `/register` 或 `.well-known` 上报 404**：插件会跟随服务器 `WWW-Authenticate: Bearer resource_metadata="…"` 的提示；若授权服务器挂在子路径（如 `/hrms` servlet context），把 `https://host/.well-known/*` 反向代理到 `https://host/hrms/.well-known/*`。
+- **OAuth 弹窗失败**：默认回调监听在本机回环地址，只对 DSH 所在机器的浏览器可用；从别的设备访问时在 YAML 里设 `externalUrl` 并保证该浏览器可达。PKCE verifier 10 分钟后过期；回调地址变化时删掉 `~/.dsh/mcp-apps/oauth/<server>.json`。
+- **插件页没有 MCP Servers 标签**：客户端 bundle 按包名加载，确认安装的是 `dsh-hjsj-mcp`，更新后重启 DSH。
 
 ## 开发与测试
 
 ```bash
-pnpm install
-pnpm typecheck
-pnpm build
-pnpm test
+npm install
+npm run typecheck
+npm run build
+npm test
 ```
 
-`./client` 是仅用于加载的浏览器 bundle（不导出 TypeScript 类型声明）。发布流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+`npm run build`（tsdown）产出 `lib/`；`lib/client.js` 是 loader-only 浏览器 bundle。发布流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-## 许可证
+发布到公司 Nexus：`bash scripts/publish.sh --registry <hosted-repo-url>`（见脚本 `-h`）。
 
-MIT © [katticot](https://github.com/katticot)
+## 许可
+
+MIT © [katticot](https://github.com/katticot)，fork 维护于 [cc4846/dsh-hjsj-mcp](https://github.com/cc4846/dsh-hjsj-mcp)。

@@ -570,7 +570,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                 value={authMode}
                 onChange={e => setAuthMode(e.target.value as AuthMode)}
                 disabled={busy}
-                style={INPUT_STYLE}
+                style={SELECT_STYLE}
               >
                 <option value="none">None</option>
                 <option value="header">Bearer token / Custom headers</option>
@@ -671,7 +671,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                     value={clientId}
                     onChange={e => setClientId(e.target.value)}
                     disabled={busy}
-                    style={INPUT_STYLE}
+                    style={SELECT_STYLE}
                   />
                 </div>
                 <div style={FIELD_STYLE}>
@@ -721,7 +721,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       value={transport}
                       onChange={e => setTransport(e.target.value as 'streamable-http' | 'sse')}
                       disabled={busy}
-                      style={INPUT_STYLE}
+                      style={SELECT_STYLE}
                     >
                       <option value="streamable-http">Streamable HTTP</option>
                       <option value="sse">SSE (legacy)</option>
@@ -748,7 +748,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       value={allowAppToolCalls}
                       onChange={e => setAllowAppToolCalls(e.target.value as 'deny' | 'approve')}
                       disabled={busy}
-                      style={INPUT_STYLE}
+                      style={SELECT_STYLE}
                     >
                       <option value="deny">Deny (blocked)</option>
                       <option value="approve">Approve (prompt per call)</option>
@@ -761,7 +761,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       value={allowAppMessages}
                       onChange={e => setAllowAppMessages(e.target.value as 'deny' | 'approve')}
                       disabled={busy}
-                      style={INPUT_STYLE}
+                      style={SELECT_STYLE}
                     >
                       <option value="approve">Approve (ask first)</option>
                       <option value="deny">Deny (blocked)</option>
@@ -774,7 +774,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       value={elicitation}
                       onChange={e => setElicitation(e.target.value as 'deny' | 'form')}
                       disabled={busy}
-                      style={INPUT_STYLE}
+                      style={SELECT_STYLE}
                     >
                       <option value="form">Form (shown inside DSH)</option>
                       <option value="deny">Deny (blocked)</option>
@@ -858,6 +858,12 @@ const MODAL_STYLE_CSS = `
   opacity: 0.55;
   cursor: not-allowed;
 }
+/* The native popup list is painted from the select's background; without an
+   explicit colour it falls back to white in the dark theme. */
+[data-mcp-apps-connector-modal] select option {
+  background-color: var(--dsw-alias-bg-elevated, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+}
 `
 
 const BACKDROP_STYLE: React.CSSProperties = {
@@ -936,6 +942,14 @@ const INPUT_STYLE: React.CSSProperties = {
   color: 'inherit',
   width: '100%',
   boxSizing: 'border-box',
+}
+
+// A select paints its popup list from its own background, so it cannot be
+// transparent like the text inputs; `option` colours live in MODAL_STYLE_CSS.
+const SELECT_STYLE: React.CSSProperties = {
+  ...INPUT_STYLE,
+  background: 'var(--dsw-alias-bg-elevated, Canvas)',
+  color: 'var(--dsw-alias-label-primary, CanvasText)',
 }
 
 const HINT_STYLE: React.CSSProperties = {
