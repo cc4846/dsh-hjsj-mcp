@@ -689,6 +689,74 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     }))
   })
 
+  it('offers Allow for app tool calls and saves it', async () => {
+    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'hrms',
+            transport: 'streamable-http',
+            connected: true,
+            toolCount: 3,
+            uiToolCount: 1,
+            source: 'ui',
+            authKind: 'oauth',
+            oauth: { state: 'authenticated', grantType: 'authorization_code' },
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/servers/config') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'hrms',
+            transport: 'streamable-http',
+            url: 'http://127.0.0.1:8089/hrms/mcp',
+            headers: { 'X-MCP-APP-ID': '' },
+            secretKeys: ['X-MCP-APP-ID'],
+            oauth: { grantType: 'authorization_code', clientId: 'cid-1' },
+            allowAppToolCalls: 'approve',
+            enableTasks: false,
+            hasExternalUrl: true,
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/servers/upsert') return { ok: true as const, value: { server: {} } }
+      return { ok: true as const, value: [] }
+    })
+    await renderPage(call)
+
+    await act(async () => {
+      ;(container!.querySelector('[data-mcp-apps-menu-trigger="hrms"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      Array.from(container!.querySelectorAll<HTMLButtonElement>('[data-mcp-apps-menu="hrms"] button'))
+        .find(b => b.textContent === 'Edit')!
+        .click()
+    })
+
+    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
+    await act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(b => b.textContent?.includes('Advanced'))!.click()
+    })
+    const select = modal.querySelector('#dsh-mcp-connector-app-calls') as HTMLSelectElement
+    expect(Array.from(select.options).map(o => o.value)).toEqual(['deny', 'approve', 'allow'])
+
+    await act(async () => {
+      setInputValue(select, 'allow')
+    })
+    await act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Save')!.click()
+      await Promise.resolve()
+    })
+
+    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/upsert', expect.objectContaining({
+      name: 'hrms',
+      allowAppToolCalls: 'allow',
+    }))
+  })
+
   it('sends edited headers on an OAuth connector and forwards them when asked', async () => {
     const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
       if (endpoint === 'mcp-apps/servers/status') {
