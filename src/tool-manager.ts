@@ -398,7 +398,9 @@ export class ServerToolManager {
         const names = requested === undefined ? servers() : [typeof requested === 'string' ? requested : '']
         const blocks: string[] = []
         for (const name of names) {
-          const entries = this.resourcesByServer.get(name)
+          const client = this.resourceClients.get(name)
+          const live = client ? await this.fetchLiveResources(name, client) : null
+          const entries = live ?? this.resourcesByServer.get(name)
           if (!entries) {
             blocks.push(`- ${name || '(empty)'}: unknown server. Servers with resources: ${servers().join(', ') || '(none)'}`)
             continue
@@ -455,16 +457,24 @@ export class ServerToolManager {
         if (!serverName || !uri) {
           throw new Error('read_mcp_resource requires a "server" and a "uri" string.')
         }
-        const entries = this.resourcesByServer.get(serverName)
+        let entries = this.resourcesByServer.get(serverName)
         if (!entries) {
           throw new Error(`Unknown MCP server "${serverName}". Servers with resources: ${servers().join(', ') || '(none)'}`)
-        }
-        if (!entries.some(resource => resource.uri === uri)) {
-          throw new Error(`Server "${serverName}" did not publish resource "${uri}". Available: ${entries.slice(0, 10).map(resource => resource.uri).join(', ')}`)
         }
         const client = this.resourceClients.get(serverName)
         if (!client) {
           throw new Error(`Server "${serverName}" is not connected.`)
+        }
+        // Servers without resources/list_changed never tell us about new URIs, so
+        // consult the live server before rejecting a URI the cache does not know.
+        if (!entries.some(resource => resource.uri === uri)) {
+          const live = await this.fetchLiveResources(serverName, client)
+          if (live) {
+            entries = live
+          }
+        }
+        if (!entries.some(resource => resource.uri === uri)) {
+          throw new Error(`Server "${serverName}" did not publish resource "${uri}". Available: ${entries.slice(0, 10).map(resource => resource.uri).join(', ')}`)
         }
         const result = await client.readResource({ uri })
         const content = (result.contents ?? []).map(item => {
@@ -490,6 +500,27 @@ export class ServerToolManager {
       } catch (error) {
         console.error(`mcp-apps: failed to register ${definition.name}:`, error)
       }
+    }
+  }
+
+  /**
+   * Ask the live server for its resources and refresh the cache. Servers that do
+   * not implement resources/list (or fail) return null so callers can fall back
+   * to the last known catalog. Notification-free servers stay fresh this way.
+   */
+  private async fetchLiveResources(serverName: string, client: Client): Promise<ResourceSummary[] | null> {
+    try {
+      const result = await client.listResources()
+      const usable = (result.resources ?? []).filter(
+        resource =>
+          typeof resource.uri === 'string' &&
+          resource.uri.length > 0 &&
+          !resource.uri.startsWith('ui://')
+      )
+      this.resourcesByServer.set(serverName, usable)
+      return usable
+    } catch {
+      return null
     }
   }
 

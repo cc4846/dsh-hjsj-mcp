@@ -96,6 +96,38 @@ describe('ServerToolManager resource tools', () => {
       .rejects.toThrow(/Unknown MCP server "nope".*hcm/)
   })
 
+  it('picks up resources added without a list_changed notification', async () => {
+    const { manager, byName } = createManager()
+    const live = [{ uri: RESOURCES[0].uri, name: 'rules' }]
+    const client = {
+      readResource: vi.fn(),
+      listResources: vi.fn(async () => ({ resources: live })),
+    } as any
+    manager.syncServerResources('hcm', client, live)
+    live.push({ uri: 'hrms://officer/appointment-form/query-rules-v2', name: 'rules v2' })
+
+    const text = (await byName('list_mcp_resources').execute({})).content[0].text as string
+    expect(text).toContain('query-rules-v2')
+  })
+
+  it('accepts a freshly read URI and keeps the catalog when resources/list fails', async () => {
+    const { manager, byName } = createManager()
+    let listed = [RESOURCES[0]]
+    const client = {
+      readResource: vi.fn(async () => ({ contents: [{ uri: 'hrms://late/rule', text: 'late rule' }] })),
+      listResources: vi.fn(async () => ({ resources: listed })),
+    } as any
+    manager.syncServerResources('hcm', client, listed)
+
+    listed = [...listed, { uri: 'hrms://late/rule', name: 'late' }]
+    const result = await byName('read_mcp_resource').execute({ server: 'hcm', uri: 'hrms://late/rule' })
+    expect(result.content[0].text).toBe('late rule')
+
+    client.listResources = vi.fn(async () => { throw new Error('boom') })
+    const text = (await byName('list_mcp_resources').execute({})).content[0].text as string
+    expect(text).toContain('hrms://late/rule')
+  })
+
   it('does not re-register when a sync repeats the same catalog', () => {
     const { manager, registered } = createManager()
     const client = { readResource: vi.fn() } as any
