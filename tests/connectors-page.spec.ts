@@ -689,7 +689,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     }))
   })
 
-  it('caps app tool calls at approve for UI-managed servers and explains why', async () => {
+  it('offers Allow for app tool calls and saves it', async () => {
     const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
       if (endpoint === 'mcp-apps/servers/status') {
         return {
@@ -741,9 +741,11 @@ describe('ConnectorsPage & AddConnectorModal', () => {
       Array.from(modal.querySelectorAll('button')).find(b => b.textContent?.includes('Advanced'))!.click()
     })
     const select = modal.querySelector('#dsh-mcp-connector-app-calls') as HTMLSelectElement
-    expect(Array.from(select.options).map(o => o.value)).toEqual(['deny', 'approve'])
-    expect(modal.querySelector('[data-mcp-apps-app-calls-hint]')?.textContent).toContain('cordis.patch.yml')
+    expect(Array.from(select.options).map(o => o.value)).toEqual(['deny', 'approve', 'allow'])
 
+    await act(async () => {
+      setInputValue(select, 'allow')
+    })
     await act(async () => {
       Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Save')!.click()
       await Promise.resolve()
@@ -751,7 +753,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
 
     expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/upsert', expect.objectContaining({
       name: 'hrms',
-      allowAppToolCalls: 'approve',
+      allowAppToolCalls: 'allow',
     }))
   })
 

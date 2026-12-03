@@ -45,8 +45,8 @@ Servers added through **Plugins → MCP Servers** are persisted in `~/.dsh/mcp-a
 
 - Remote `streamable-http` and `sse` transports only (no `stdio` command execution).
 - No `allowedVars` (no host environment variable reads).
-- `allowAppToolCalls` capped at `'deny'` or `'approve'` (never `'allow'`).
-- `allowAppMessages` capped at `'approve'` (never `'allow'`), `elicitation` capped at `'form'` (never `'url'`/`'all'`), `allowedPermissions` fixed at `[]`.
+- `allowAppToolCalls` may be `'deny'`, `'approve'` or `'allow'`; `'allow'` means an app can invoke a server tool without a prompt, so pick it only for servers you trust to drive their own calls.
+- `allowAppMessages` likewise accepts `'allow'`; `elicitation` capped at `'form'` (never `'url'`/`'all'`), `allowedPermissions` fixed at `[]`.
 - Header values and OAuth `clientSecret` are masked when returned to the browser.
 
 ## Host UI RPC Trust Boundary

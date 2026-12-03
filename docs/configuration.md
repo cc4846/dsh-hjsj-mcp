@@ -13,8 +13,8 @@
 | Local `stdio` subprocess | No | Yes |
 | OAuth (`authorization_code` DCR/static & `client_credentials`) | Yes | Yes |
 | Custom headers | Yes (stored literally, masked on read) | Yes (`${VAR}` expansion + `allowedVars`) |
-| `allowAppToolCalls` | `'deny'` or `'approve'` | `'deny'`, `'approve'`, or `'allow'` |
-| `allowAppMessages` | Capped at `'approve'` (never `'allow'`) | `'deny'`, `'approve'`, or `'allow'` |
+| `allowAppToolCalls` | `'deny'`, `'approve'`, or `'allow'` | `'deny'`, `'approve'`, or `'allow'` |
+| `allowAppMessages` | `'deny'`, `'approve'`, or `'allow'` | `'deny'`, `'approve'`, or `'allow'` |
 | `elicitation` | Capped at `'form'` (never `'url'`/`'all'`) | `'deny'`, `'form'`, `'url'`, or `'all'` |
 | `enableTasks` | Yes | Yes |
 | `allowedPermissions` (iframe) | Fixed at `[]` | Configurable |

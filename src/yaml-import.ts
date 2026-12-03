@@ -12,8 +12,6 @@ export function yamlImportBlocker(cfg: ServerConfig | undefined): string | null 
   if (cfg.transport === 'stdio') return 'Local (stdio) servers must stay in cordis.patch.yml'
   if (cfg.allowedVars && cfg.allowedVars.length > 0) return 'Uses allowedVars (environment access)'
   if (cfg.allowedPermissions && cfg.allowedPermissions.length > 0) return 'Uses allowedPermissions'
-  if (cfg.allowAppToolCalls === 'allow' || cfg.allowAppToolCalls === true) return 'allowAppToolCalls is "allow"'
-  if (cfg.allowAppMessages === 'allow' || cfg.allowAppMessages === true) return 'allowAppMessages is "allow"'
   if (cfg.elicitation === 'url' || cfg.elicitation === 'all') return 'Uses URL elicitation'
   // Env expansion (`${VAR}`) only exists for YAML servers; the UI store would keep it as a literal.
   if (JSON.stringify({ url: cfg.url, headers: cfg.headers, oauth: cfg.oauth }).includes('${')) {

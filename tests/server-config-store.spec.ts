@@ -126,8 +126,8 @@ describe('ServerConfigStore & getDshDataDir', () => {
     expect(list.escalated).toEqual(expect.objectContaining({
       transport: 'streamable-http',
       url: 'https://mcp.example.com/mcp',
-      allowAppToolCalls: 'deny',
-      allowAppMessages: 'approve',
+      allowAppToolCalls: 'allow',
+      allowAppMessages: 'allow',
       elicitation: 'form',
       allowedPermissions: [],
       allowedVars: [],

@@ -150,10 +150,10 @@ export const zh: Record<MessageKey, string> = {
   'addConnector.appCalls': 'App 工具调用',
   'addConnector.appCalls.deny': '拒绝（阻止）',
   'addConnector.appCalls.approve': '批准（每次调用都询问）',
-  'addConnector.appCalls.uiManagedHint':
-    '这里添加的连接器，App 调用工具前总会询问。若想不再询问直接允许，请在 cordis.patch.yml 中定义该服务器。',
+  'addConnector.appCalls.allow': '允许（不再询问）',
   'addConnector.appMessages': 'App 发送给智能体的消息',
   'addConnector.appMessages.approve': '批准（先询问）',
+  'addConnector.appMessages.allow': '允许（不再询问）',
   'addConnector.appMessages.deny': '拒绝（阻止）',
   'addConnector.elicitation': '服务器提问（elicitation）',
   'addConnector.elicitation.form': '表单（在 DSH 内显示）',

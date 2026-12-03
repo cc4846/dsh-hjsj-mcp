@@ -305,7 +305,8 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
       const status = (await call('servers/status', {})).value as Array<{ name: string; yamlImportBlocker?: string | null }>
       const by = Object.fromEntries(status.map(s => [s.name, s.yamlImportBlocker]))
       expect(by.plain).toBeNull()
-      for (const n of ['envsecret', 'withvars', 'local', 'loud']) expect(typeof by[n]).toBe('string')
+      expect(by.loud).toBeNull()
+      for (const n of ['envsecret', 'withvars', 'local']) expect(typeof by[n]).toBe('string')
     })
 
     it('imports a plain server, lets the UI edit it, and refuses removal while the YAML entry exists', async () => {
@@ -334,11 +335,15 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
       vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
       vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
       const { call } = makeRpcHarness(yaml)
-      for (const n of ['envsecret', 'withvars', 'local', 'loud']) {
+      for (const n of ['envsecret', 'withvars', 'local']) {
         const r = await call('servers/import-yaml', { name: n })
         expect(r.ok).toBe(false)
         expect(new ServerConfigStore().has(n)).toBe(false)
       }
+      // A YAML server that allows app tool calls is importable now that the UI
+      // can hold 'allow' itself; importing connects it, so stub that.
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockResolvedValue(undefined as any)
+      expect((await call('servers/import-yaml', { name: 'loud' })).ok).toBe(true)
       expect((await call('servers/import-yaml', { name: 'nope' })).ok).toBe(false)
     })
 
@@ -475,16 +480,17 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
       }
     })
 
-    it('rejects stdio, allowedVars, allowAppToolCalls=allow, elicitation=url, allowedPermissions, externalUrl, and SSRF on servers/upsert', async () => {
+    it('rejects stdio, allowedVars, elicitation=url, allowedPermissions, externalUrl, and SSRF but accepts allow', async () => {
       vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
       vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockResolvedValue(undefined as any)
       const { call } = makeRpcHarness()
 
       expect((await call('servers/upsert', { name: 'rce', transport: 'stdio', command: 'bash' })).ok).toBe(false)
       expect((await call('servers/upsert', { name: 'envleak', transport: 'sse', url: 'https://mcp.example.com/sse', allowedVars: ['DSH_TOKEN'] })).ok).toBe(false)
       expect((await call('servers/upsert', { name: 'perm', transport: 'sse', url: 'https://mcp.example.com/sse', allowedPermissions: ['camera'] })).ok).toBe(false)
-      expect((await call('servers/upsert', { name: 'allowall', transport: 'sse', url: 'https://mcp.example.com/sse', allowAppToolCalls: 'allow' })).ok).toBe(false)
-      expect((await call('servers/upsert', { name: 'allowmsg', transport: 'sse', url: 'https://mcp.example.com/sse', allowAppMessages: 'allow' })).ok).toBe(false)
+      expect((await call('servers/upsert', { name: 'allowall', transport: 'sse', url: 'https://mcp.example.com/sse', allowAppToolCalls: 'allow' })).ok).toBe(true)
+      expect((await call('servers/upsert', { name: 'allowmsg', transport: 'sse', url: 'https://mcp.example.com/sse', allowAppMessages: 'allow' })).ok).toBe(true)
       expect((await call('servers/upsert', { name: 'urlelicit', transport: 'sse', url: 'https://mcp.example.com/sse', elicitation: 'url' })).ok).toBe(false)
       expect((await call('servers/upsert', { name: 'exturl', transport: 'sse', url: 'https://mcp.example.com/sse', externalUrl: 'https://evil.com' })).ok).toBe(false)
       expect((await call('servers/upsert', { name: 'ssrf1', transport: 'sse', url: 'http://169.254.169.254/latest/meta-data/' })).ok).toBe(false)
@@ -991,7 +997,7 @@ describe('Tier A UI settings (sanitize + mask)', () => {
       allowedVars: ['X'],
       allowedPermissions: ['camera'],
     })!
-    expect(escalated.allowAppMessages).toBe('approve')
+    expect(escalated.allowAppMessages).toBe('allow')
     expect(escalated.elicitation).toBe('form')
     expect(escalated.allowedVars).toEqual([])
     expect(escalated.allowedPermissions).toEqual([])

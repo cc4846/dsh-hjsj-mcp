@@ -456,20 +456,17 @@ export function apply(ctx: Context, config: Config) {
               if (Array.isArray(params.allowedPermissions) && params.allowedPermissions.length > 0) {
                 return failure('forbidden', 'allowedPermissions is not permitted for UI-managed servers')
               }
-              if (params.allowAppToolCalls === 'allow' || params.allowAppToolCalls === true) {
-                return failure('forbidden', 'allowAppToolCalls cannot be set to "allow" for UI-managed servers')
-              }
-              if (params.allowAppMessages === 'allow' || params.allowAppMessages === true) {
-                return failure('forbidden', 'allowAppMessages cannot be set to "allow" for UI-managed servers')
-              }
               if (params.elicitation === 'url' || params.elicitation === 'all') {
                 return failure('forbidden', 'URL elicitation is not permitted for UI-managed servers')
               }
               if (params.elicitation !== undefined && params.elicitation !== 'deny' && params.elicitation !== 'form') {
                 return failure('bad-request', 'elicitation must be "deny" or "form"')
               }
-              if (params.allowAppMessages !== undefined && params.allowAppMessages !== 'deny' && params.allowAppMessages !== 'approve') {
-                return failure('bad-request', 'allowAppMessages must be "deny" or "approve"')
+              if (params.allowAppToolCalls !== undefined && params.allowAppToolCalls !== 'deny' && params.allowAppToolCalls !== 'approve' && params.allowAppToolCalls !== 'allow' && params.allowAppToolCalls !== true && params.allowAppToolCalls !== false) {
+                return failure('bad-request', 'allowAppToolCalls must be "deny", "approve" or "allow"')
+              }
+              if (params.allowAppMessages !== undefined && params.allowAppMessages !== 'deny' && params.allowAppMessages !== 'approve' && params.allowAppMessages !== 'allow' && params.allowAppMessages !== true && params.allowAppMessages !== false) {
+                return failure('bad-request', 'allowAppMessages must be "deny", "approve" or "allow"')
               }
               if (params.maxMessageBytes !== undefined
                 && (typeof params.maxMessageBytes !== 'number' || !Number.isFinite(params.maxMessageBytes) || params.maxMessageBytes < 1)) {
@@ -570,10 +567,12 @@ export function apply(ctx: Context, config: Config) {
                   toolCallTimeoutMs = Math.floor(params.toolCallTimeoutMs)
                 }
 
-                const allowAppToolCalls = params.allowAppToolCalls === 'approve' ? 'approve' as const : 'deny' as const
+                const requestedToolCalls = params.allowAppToolCalls === true ? 'allow' : params.allowAppToolCalls === false ? 'deny' : params.allowAppToolCalls ?? existing?.allowAppToolCalls
+                const allowAppToolCalls = requestedToolCalls === 'allow' ? 'allow' as const : requestedToolCalls === 'approve' ? 'approve' as const : 'deny' as const
                 const enableTasks = params.enableTasks === true
                 // Omitted Tier A fields keep their stored value so older clients cannot reset them.
-                const allowAppMessages = (params.allowAppMessages ?? existing?.allowAppMessages) === 'deny' ? 'deny' as const : 'approve' as const
+                const requestedMessages = params.allowAppMessages === true ? 'allow' : params.allowAppMessages === false ? 'deny' : params.allowAppMessages ?? existing?.allowAppMessages
+                const allowAppMessages = requestedMessages === 'allow' ? 'allow' as const : requestedMessages === 'deny' ? 'deny' as const : 'approve' as const
                 const elicitation = (params.elicitation ?? existing?.elicitation) === 'deny' ? 'deny' as const : 'form' as const
                 const maxMessageBytes = params.maxMessageBytes !== undefined
                   ? Math.floor(params.maxMessageBytes as number)

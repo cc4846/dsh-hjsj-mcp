@@ -54,8 +54,8 @@ export interface MaskedUiServerConfig {
   secretKeys: string[]
   oauth?: true | MaskedOAuthConfig
   toolCallTimeoutMs?: number
-  allowAppToolCalls: 'deny' | 'approve'
-  allowAppMessages?: 'deny' | 'approve'
+  allowAppToolCalls: 'deny' | 'approve' | 'allow'
+  allowAppMessages?: 'deny' | 'approve' | 'allow'
   elicitation?: 'deny' | 'form'
   enableTasks: boolean
   maxMessageBytes?: number
@@ -182,9 +182,9 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
   const [timeoutInput, setTimeoutInput] = useState(() =>
     initialConfig?.toolCallTimeoutMs !== undefined ? String(initialConfig.toolCallTimeoutMs) : ''
   )
-  const [allowAppToolCalls, setAllowAppToolCalls] = useState<'deny' | 'approve'>(initialConfig?.allowAppToolCalls ?? 'deny')
+  const [allowAppToolCalls, setAllowAppToolCalls] = useState<'deny' | 'approve' | 'allow'>(initialConfig?.allowAppToolCalls ?? 'deny')
   const [enableTasks, setEnableTasks] = useState(initialConfig?.enableTasks ?? false)
-  const [allowAppMessages, setAllowAppMessages] = useState<'deny' | 'approve'>(initialConfig?.allowAppMessages ?? 'approve')
+  const [allowAppMessages, setAllowAppMessages] = useState<'deny' | 'approve' | 'allow'>(initialConfig?.allowAppMessages ?? 'approve')
   const [elicitation, setElicitation] = useState<'deny' | 'form'>(initialConfig?.elicitation ?? 'form')
   const [maxRetriesInput, setMaxRetriesInput] = useState(() =>
     initialConfig?.reconnectOptions?.maxRetries !== undefined ? String(initialConfig.reconnectOptions.maxRetries) : ''
@@ -742,25 +742,26 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                     <select
                       id="dsh-mcp-connector-app-calls"
                       value={allowAppToolCalls}
-                      onChange={e => setAllowAppToolCalls(e.target.value as 'deny' | 'approve')}
+                      onChange={e => setAllowAppToolCalls(e.target.value as 'deny' | 'approve' | 'allow')}
                       disabled={busy}
                       style={{ ...selectStyle, ...selectPopupStyle }}
                     >
                       <option value="deny">{t('addConnector.appCalls.deny')}</option>
                       <option value="approve">{t('addConnector.appCalls.approve')}</option>
+                      <option value="allow">{t('addConnector.appCalls.allow')}</option>
                     </select>
-                    <p data-mcp-apps-app-calls-hint style={HINT_STYLE}>{t('addConnector.appCalls.uiManagedHint')}</p>
                   </div>
                   <div style={FIELD_STYLE}>
                     <label htmlFor="dsh-mcp-connector-app-messages" style={LABEL_STYLE}>{t('addConnector.appMessages')}</label>
                     <select
                       id="dsh-mcp-connector-app-messages"
                       value={allowAppMessages}
-                      onChange={e => setAllowAppMessages(e.target.value as 'deny' | 'approve')}
+                      onChange={e => setAllowAppMessages(e.target.value as 'deny' | 'approve' | 'allow')}
                       disabled={busy}
                       style={{ ...selectStyle, ...selectPopupStyle }}
                     >
                       <option value="approve">{t('addConnector.appMessages.approve')}</option>
+                      <option value="allow">{t('addConnector.appMessages.allow')}</option>
                       <option value="deny">{t('addConnector.appCalls.deny')}</option>
                     </select>
                   </div>
