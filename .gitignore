@@ -10,3 +10,4 @@ lib/
 .npm-cache-tmp/
 .runtime-inspect/
 .live-oauth-test/
+.idea/
