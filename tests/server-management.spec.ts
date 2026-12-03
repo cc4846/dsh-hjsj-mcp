@@ -254,6 +254,8 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
         transport: 'streamable-http',
         auth: 'oauth-dcr',
         hasExternalUrl: true,
+        // 认证服务器来自 401 的 resource_metadata，探测结果带出去复用，避免再探一次。
+        resourceMetadataUrl: 'https://mcp.example.com/.well-known/oauth-protected-resource',
       })
 
       // Static OAuth (no registration_endpoint)
