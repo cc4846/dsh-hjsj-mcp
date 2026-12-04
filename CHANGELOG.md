@@ -20,6 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **A `v*` tag is only a marker here.** Publishing goes through `scripts/publish.sh` to the internal Nexus; the inherited `.github/workflows/release.yml` still listens for tags but targets npmjs.com and has never run on this fork.
 
+- **The four OAuth specs share one isolation helper instead of four copies of the same hooks.** `tests/helpers/isolated-home.ts` exports `useIsolatedDshHome(prefix)`, which registers the `beforeEach`/`afterEach` pair that creates the temp directory, points `DSH_HOME` and the mocked `homedir()` at it, and restores the previous `DSH_HOME` afterwards. Each spec now reads `const isolated = useIsolatedDshHome('…')` and `homedir: () => isolated.homeDir()`, so a new OAuth spec cannot silently forget the `DSH_HOME` half.
+
 ## [0.3.22] - 2026-12-04
 
 ### Changed

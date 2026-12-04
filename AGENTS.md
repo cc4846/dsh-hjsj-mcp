@@ -19,7 +19,7 @@
 ## 代码
 
 - `lib/` 是提交进仓库的构建产物；发版的提交必须包含最新的 `pnpm build` 结果。
-- 提交前跑 `pnpm typecheck && pnpm test`，应当全绿（507 通过 / 1 跳过）。**测试必须隔离 `DSH_HOME`**：token store 走 `getDshDataDir()`（优先 `DSH_HOME`），只 mock `homedir()` 不够——见 `tests/oauth-*.spec.ts` 的 `previousDshHome` 写法。
+- 提交前跑 `pnpm typecheck && pnpm test`，应当全绿（509 通过 / 1 跳过）。**测试必须隔离 `DSH_HOME`**：token store 走 `getDshDataDir()`（优先 `DSH_HOME`），只 mock `homedir()` 不够——用 `tests/helpers/isolated-home.ts` 的 `useIsolatedDshHome()`，它把两者都指向同一个临时目录。
 - 只改需要改的行，不要重排整个文件（例如用 `JSON.stringify` 重写 `package.json`）。
 - 文档按现有风格：README 英文为主、`README.zh-CN.md` 中文镜像；新增 `docs/` 文档用中文即可（本团队内部使用）。
 

@@ -1,38 +1,25 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { auth } from '@modelcontextprotocol/sdk/client/auth.js'
 import { OAuthTokenStore } from '../src/transports/oauth-token-store'
 import { ClientCredentialsOAuthProvider } from '../src/transports/oauth-provider'
 import { ServerPool } from '../src/transports/server-pool'
 import type { Config } from '../src/config'
-
-let homeDir = ''
-/** getDshDataDir() prefers DSH_HOME, so isolating homedir() alone is not enough. */
-let previousDshHome: string | undefined
+import { useIsolatedDshHome } from './helpers/isolated-home'
 
 ;(globalThis as any).__PKG_VERSION__ = '0.0.0-test'
 
 // The token store resolves through getDshDataDir() (DSH_HOME, else homedir());
-// isolate both and point them at the same temp dir so these tests never touch
-// the real store, with or without DSH_HOME in the environment.
+// the helper isolates both at the same temp dir so these tests never touch the
+// real store, with or without DSH_HOME in the environment.
+const isolated = useIsolatedDshHome('dsh-mcp-apps-cc-test-')
+
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>()
-  return { ...actual, homedir: () => homeDir }
-})
-
-beforeEach(() => {
-  homeDir = mkdtempSync(join(tmpdir(), 'dsh-mcp-apps-cc-test-'))
-  previousDshHome = process.env.DSH_HOME
-  process.env.DSH_HOME = join(homeDir, '.dsh')
+  return { ...actual, homedir: () => isolated.homeDir() }
 })
 
 afterEach(() => {
-  rmSync(homeDir, { recursive: true, force: true })
-  if (previousDshHome === undefined) delete process.env.DSH_HOME
-  else process.env.DSH_HOME = previousDshHome
   vi.restoreAllMocks()
 })
 
