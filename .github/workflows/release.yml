@@ -1,13 +1,9 @@
-# Inherited from upstream (katticot/dsh-mcp-apps), where a `v*` tag published to
-# npmjs.com through OIDC trusted publishing. This fork publishes to the internal
-# Nexus instead, manually, from a clean `main` via `scripts/publish.sh`
-# (see docs/release-workflow.md). So the tag trigger is removed on purpose:
-# pushing a release tag must never start a publish. Run this workflow by hand only
-# if you deliberately want to try the upstream npmjs path.
 name: Release
 
 on:
-  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 jobs:
   publish:
