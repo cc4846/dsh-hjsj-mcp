@@ -7,9 +7,12 @@ import { ServerPool } from '../src/transports/server-pool'
 import type { Config } from '../src/config'
 
 let homeDir = ''
+/** getDshDataDir() prefers DSH_HOME, so isolating homedir() alone is not enough. */
+let previousDshHome: string | undefined
 
-// The token store hard-codes ~/.dsh/mcp-apps/oauth; mock homedir() so these
-// tests never touch the real home directory.
+// The token store resolves through getDshDataDir() (DSH_HOME, else homedir());
+// isolate both and point them at the same temp dir so these tests never touch
+// the real store, with or without DSH_HOME in the environment.
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>()
   return { ...actual, homedir: () => homeDir }
@@ -19,10 +22,14 @@ vi.mock('node:os', async importOriginal => {
 
 beforeEach(() => {
   homeDir = mkdtempSync(join(tmpdir(), 'dsh-mcp-apps-oauth-hardening-'))
+  previousDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = join(homeDir, '.dsh')
 })
 
 afterEach(() => {
   rmSync(homeDir, { recursive: true, force: true })
+  if (previousDshHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousDshHome
   vi.restoreAllMocks()
 })
 
