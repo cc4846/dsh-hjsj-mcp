@@ -1,11 +1,14 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { UnauthorizedError, discoverOAuthServerInfo, registerClient, startAuthorization, exchangeAuthorization } from '@modelcontextprotocol/sdk/client/auth.js'
 import { ServerPool } from '../src/transports/server-pool'
 import type { Config, RemoteServerConfig } from '../src/config'
+import { useIsolatedDshHome } from './helpers/isolated-home'
+
+// The token store resolves through getDshDataDir() (DSH_HOME, else homedir());
+// the helper isolates both at the same temp dir so these tests never touch the
+// real store, with or without DSH_HOME in the environment.
+const isolated = useIsolatedDshHome('dsh-mcp-apps-oauth-pool-test-')
 
 // Actual implementations (and default resolved values) are supplied fresh in
 // `beforeEach` below — see the comment there for why.
@@ -20,19 +23,12 @@ vi.mock('@modelcontextprotocol/sdk/client/auth.js', async importOriginal => {
   }
 })
 
-let homeDir = ''
-/** getDshDataDir() prefers DSH_HOME, so isolating homedir() alone is not enough. */
-let previousDshHome: string | undefined
-
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>()
-  return { ...actual, homedir: () => homeDir }
+  return { ...actual, homedir: () => isolated.homeDir() }
 })
 
 beforeEach(() => {
-  homeDir = mkdtempSync(join(tmpdir(), 'dsh-mcp-apps-oauth-pool-test-'))
-  previousDshHome = process.env.DSH_HOME
-  process.env.DSH_HOME = join(homeDir, '.dsh')
   // Normally injected by tsdown's `define` at build time; stubbed here since
   // these tests exercise the real (unmocked) `startServer`.
   ;(globalThis as any).__PKG_VERSION__ = '0.0.0-test'
@@ -56,9 +52,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  rmSync(homeDir, { recursive: true, force: true })
-  if (previousDshHome === undefined) delete process.env.DSH_HOME
-  else process.env.DSH_HOME = previousDshHome
   vi.restoreAllMocks()
   delete (globalThis as any).__PKG_VERSION__
 })

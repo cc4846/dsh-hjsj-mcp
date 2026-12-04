@@ -1,31 +1,16 @@
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { OAuthTokenStore } from '../src/transports/oauth-token-store'
+import { useIsolatedDshHome } from './helpers/isolated-home'
 
-// The store resolves its directory through getDshDataDir(), which prefers
-// DSH_HOME and only then falls back to homedir(). Both are isolated here, and
-// pointed at the *same* temp directory, so the tests are hermetic whether or
-// not the developer's shell exports DSH_HOME.
-let homeDir = ''
-let previousDshHome: string | undefined
+// The store resolves through getDshDataDir() (DSH_HOME first, then homedir());
+// the helper isolates both, at the same temp directory.
+const isolated = useIsolatedDshHome('dsh-mcp-apps-oauth-test-')
 
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>()
-  return { ...actual, homedir: () => homeDir }
-})
-
-beforeEach(() => {
-  homeDir = mkdtempSync(join(tmpdir(), 'dsh-mcp-apps-oauth-test-'))
-  previousDshHome = process.env.DSH_HOME
-  process.env.DSH_HOME = join(homeDir, '.dsh')
-})
-
-afterEach(() => {
-  rmSync(homeDir, { recursive: true, force: true })
-  if (previousDshHome === undefined) delete process.env.DSH_HOME
-  else process.env.DSH_HOME = previousDshHome
+  return { ...actual, homedir: () => isolated.homeDir() }
 })
 
 describe('OAuthTokenStore', () => {
@@ -77,7 +62,7 @@ describe('OAuthTokenStore', () => {
     const store = new OAuthTokenStore()
     store.setTokens('srv', { accessToken: 'at' })
 
-    const dir = join(homeDir, '.dsh', 'mcp-apps', 'oauth')
+    const dir = join(isolated.homeDir(), '.dsh', 'mcp-apps', 'oauth')
     const file = join(dir, 'srv.json')
     expect(existsSync(file)).toBe(true)
 
