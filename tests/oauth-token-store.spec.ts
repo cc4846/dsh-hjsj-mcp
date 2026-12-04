@@ -4,10 +4,12 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OAuthTokenStore } from '../src/transports/oauth-token-store'
 
-// The store hard-codes ~/.dsh/mcp-apps/oauth; mock node:os's homedir() so
-// these tests never touch the real home directory and each test starts from
-// a clean slate.
+// The store resolves its directory through getDshDataDir(), which prefers
+// DSH_HOME and only then falls back to homedir(). Both are isolated here, and
+// pointed at the *same* temp directory, so the tests are hermetic whether or
+// not the developer's shell exports DSH_HOME.
 let homeDir = ''
+let previousDshHome: string | undefined
 
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>()
@@ -16,10 +18,14 @@ vi.mock('node:os', async importOriginal => {
 
 beforeEach(() => {
   homeDir = mkdtempSync(join(tmpdir(), 'dsh-mcp-apps-oauth-test-'))
+  previousDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = join(homeDir, '.dsh')
 })
 
 afterEach(() => {
   rmSync(homeDir, { recursive: true, force: true })
+  if (previousDshHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousDshHome
 })
 
 describe('OAuthTokenStore', () => {

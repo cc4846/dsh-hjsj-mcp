@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The OAuth specs are hermetic again, and stop writing to the real store.** They isolated `homedir()`, but the token store resolves through `getDshDataDir()`, which prefers `DSH_HOME` — so in a shell that exports it (as DSH itself does), every run read *and wrote* the developer's real `~/.dsh/mcp-apps/oauth`. A leftover `m2m.json` from the previous run then made `provider.tokens()` return `at-2` before anything was saved, and four tests failed for reasons that had nothing to do with the code under test. All four OAuth specs now point `DSH_HOME` and the mocked `homedir()` at the same temp directory, so the suite passes whether or not `DSH_HOME` is set (507 passed, 1 skipped).
+
 ### Added
 
 - **A written release convention.** [`docs/release-workflow.md`](docs/release-workflow.md) sets out the branch-and-batch model: work on topic branches, accumulate entries here under `[Unreleased]`, and do the version bump, the `[X.Y.Z]` section, `pnpm build`, the tag, and the publish as one action — so a one-line fix plus an icon is one release instead of two an hour apart. `AGENTS.md` carries the same rules in the short form agents read, and `scripts/publish.sh` now refuses to publish a release version that has no matching `CHANGELOG` section.
