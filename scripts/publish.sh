@@ -121,6 +121,14 @@ if [[ "$published" == "$VERSION" ]]; then
 fi
 ok "目标版本未发布"
 
+# 发版必须有变更记录：预发版本（-hjsj.N）豁免，正式版必须有 '## [X.Y.Z]' 段落。
+if [[ "$VERSION" != *-hjsj.* ]]; then
+  if ! grep -qF "## [$VERSION]" CHANGELOG.md; then
+    die "CHANGELOG.md 里没有 '## [$VERSION] - YYYY-MM-DD' 段落；正式版必须先写变更记录（见 docs/release-workflow.md）"
+  fi
+  ok "CHANGELOG 有 $VERSION 的段落"
+fi
+
 # ------------------------------------------------------------------ 认证
 step "认证"
 if [[ -n "${NPM_TOKEN:-}" ]]; then

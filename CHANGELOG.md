@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A written release convention.** [`docs/release-workflow.md`](docs/release-workflow.md) sets out the branch-and-batch model: work on topic branches, accumulate entries here under `[Unreleased]`, and do the version bump, the `[X.Y.Z]` section, `pnpm build`, the tag, and the publish as one action — so a one-line fix plus an icon is one release instead of two an hour apart. `AGENTS.md` carries the same rules in the short form agents read, and `scripts/publish.sh` now refuses to publish a release version that has no matching `CHANGELOG` section.
+
+### Changed
+
+- **A `v*` tag no longer publishes anything.** `.github/workflows/release.yml` is `workflow_dispatch`-only in this fork — publishing goes through `scripts/publish.sh` to the internal Nexus, so a tag is a marker, not a trigger.
+
 ## [0.3.22] - 2026-12-04
 
 ### Changed
