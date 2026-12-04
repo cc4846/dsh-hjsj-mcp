@@ -12,7 +12,7 @@ pnpm test:artifact   # builds first, then checks the packaged client bundle
 
 ## Releasing
 
-**This fork publishes to the internal Nexus (`npm_store`), not to npmjs.com**, and it does not use GitHub Actions to publish. `.github/workflows/release.yml` is inherited from upstream, is `workflow_dispatch`-only here, and is not part of the release path.
+**This fork publishes to the internal Nexus (`npm_store`), not to npmjs.com**, and it does not use GitHub Actions to publish. `.github/workflows/release.yml` is inherited from upstream and still listens for `v*` tags, but it targets npmjs.com via OIDC and Actions has never executed on this fork — it is not part of the release path here, and a tag push publishes nothing.
 
 The full convention — branch names, when a batch is ready, what a release commit contains — lives in **[docs/release-workflow.md](docs/release-workflow.md)**. The short version:
 

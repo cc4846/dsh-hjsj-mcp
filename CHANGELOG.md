@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- **A `v*` tag no longer publishes anything.** `.github/workflows/release.yml` is `workflow_dispatch`-only in this fork — publishing goes through `scripts/publish.sh` to the internal Nexus, so a tag is a marker, not a trigger.
+- **A `v*` tag is only a marker here.** Publishing goes through `scripts/publish.sh` to the internal Nexus; the inherited `.github/workflows/release.yml` still listens for tags but targets npmjs.com and has never run on this fork.
 
 ## [0.3.22] - 2026-12-04
 

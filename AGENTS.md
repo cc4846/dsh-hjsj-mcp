@@ -27,4 +27,4 @@
 
 - 发布目标：Nexus `npm_store`，由 `scripts/publish.sh` 完成（默认值就是它）。
 - 用户侧安装源：`npm_public` group（`npm_store` + `npm_proxy`），即 `~/.npmrc` 的默认 registry。
-- 本 fork **不使用** `.github/workflows/release.yml` 发布（它面向 npmjs OIDC，见该文件顶部注释）；tag 只用来标记版本。
+- 本 fork **不使用** `.github/workflows/release.yml` 发布（它面向 npmjs 的 OIDC 发布，在本 fork 上从未执行过）；tag 只用来标记版本，发布一律走 `scripts/publish.sh`。
