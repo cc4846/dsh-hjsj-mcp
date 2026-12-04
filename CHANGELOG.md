@@ -6,8 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.22] - 2026-12-04
+
 ### Changed
 
+- **A new icon.** The bundle icon is now the MCP mark drawn in white on a blue-to-indigo tile with a small app card in the corner, instead of white strokes on a flat black tile: the mark stays the subject and still reads as MCP in a list at 22–32 px, where the old one dissolved into its own background on dark themes, and the card hints at what the plugin hosts.
 - **The hosted demo's access tokens are stateless.** `/token` issues HMAC-signed tokens (`TOKEN_SECRET`) and stores nothing, so one visitor can no longer exhaust a shared token store; only a revoked token is recorded, in its own Durable Object, until it would have expired.
 
 ### Fixed
