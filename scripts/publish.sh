@@ -8,7 +8,8 @@
 #   bash scripts/publish.sh --registry http://host/repo/ --tag next
 #
 # 选项：
-#   --registry <url>   目标仓库，默认 $NPM_REGISTRY 或 npm_public
+#   --registry <url>   目标仓库，默认 $NPM_REGISTRY 或 npm_store（宿主仓库；
+#                      组仓库 npm_public 只读，不能作为发布目标）
 #   --tag <name>       dist-tag，默认 latest
 #   --dry-run          只跑 npm publish --dry-run
 #   --skip-tests       跳过 test（typecheck 仍执行）
@@ -23,7 +24,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-REGISTRY="${NPM_REGISTRY:-http://jn.hjsoft.com.cn:8081/repository/npm_public/}"
+REGISTRY="${NPM_REGISTRY:-http://jn.hjsoft.com.cn:8081/repository/npm_store/}"
 DIST_TAG=latest
 DRY_RUN=0
 SKIP_TESTS=0

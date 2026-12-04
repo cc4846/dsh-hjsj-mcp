@@ -62,13 +62,20 @@ Compared with upstream, this fork adds three things the HCM (华建数智) MCP s
 
 ### 1. Install the plugin
 
-This fork is **not published to an npm registry**. Install it straight from GitHub:
+This fork publishes to the company Nexus (`npm_store`, readable through the `npm_public` group). Install it from there:
 
-In DSH, open **Plugins** → **+ Add plugin**, enter `github:cc4846/dsh-hjsj-mcp`, and click **Install**:
+```bash
+# npm_public is the group that aggregates npm_store (hosted) + npm_proxy (npmmirror)
+dsh plugin --profile desktop add dsh-hjsj-mcp@0.3.21
+```
+
+In DSH, open **Plugins** → **+ Add plugin**, enter `dsh-hjsj-mcp@0.3.21`, and click **Install**:
 
 ![Plugins nav](docs/screenshots/dsh-plugins-nav.png)
 
-Or install from the DSH CLI:
+A registry install is what makes the UI offer upgrades; a Git install shows as "not updatable".
+
+Still supported, but it never shows an upgrade list and locks the resolved commit:
 
 ```bash
 dsh plugin --profile desktop add github:cc4846/dsh-hjsj-mcp
