@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **"Cannot open this link" no longer appears on links that did open.** The host opened View links with `window.open(url, '_blank', 'noopener,noreferrer')`, which returns `null` by specification whenever `noopener` is requested — so the host reported `isError`, and the View showed its failure toast (and offered a manual fallback) on a tab the browser had already opened. The opener now opens a blank window, severs `window.opener`, and navigates it: the opened page still cannot reach the host, a navigation from `about:blank` carries no referrer, and a genuine popup block is still visible as `null`.
+
 - **The OAuth specs are hermetic again, and stop writing to the real store.** They isolated `homedir()`, but the token store resolves through `getDshDataDir()`, which prefers `DSH_HOME` — so in a shell that exports it (as DSH itself does), every run read *and wrote* the developer's real `~/.dsh/mcp-apps/oauth`. A leftover `m2m.json` from the previous run then made `provider.tokens()` return `at-2` before anything was saved, and four tests failed for reasons that had nothing to do with the code under test. All four OAuth specs now point `DSH_HOME` and the mocked `homedir()` at the same temp directory, so the suite passes whether or not `DSH_HOME` is set (507 passed, 1 skipped).
 
 ### Added

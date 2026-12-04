@@ -24,17 +24,41 @@ export function toSafeExternalUrl(raw: unknown): string | null {
 
 type OpenWindow = (url: string) => unknown
 
-function openInNewWindow(url: string): unknown {
-  return window.open(url, '_blank', 'noopener,noreferrer')
+/**
+ * Default opener.
+ *
+ * `window.open(url, '_blank', 'noopener,noreferrer')` returns `null` *by
+ * specification* whenever `noopener` is requested — even though the tab really
+ * opened. Using it made every successful open look like a blocked popup, so the
+ * View reported "cannot open this link" on a link the browser had actually
+ * opened. Instead, open a blank window, sever `opener`, and navigate it: the
+ * isolation outcome is the same (the opened page cannot reach `window.opener`,
+ * and a navigation from `about:blank` carries no referrer), while a genuine
+ * popup block is still observable as `null`.
+ */
+export function openDetachedInNewWindow(url: string): Window | null {
+  const handle = window.open('about:blank', '_blank')
+  if (!handle) return null
+  try {
+    handle.opener = null
+  } catch {
+    // Cross-origin handle: navigating it below is still worth attempting.
+  }
+  try {
+    handle.location.replace(url)
+  } catch {
+    return null
+  }
+  return handle
 }
 
 /**
  * Opens an already-validated URL in a new browser tab and reports whether the
- * browser accepted it. A `null`/`undefined` return from `window.open` means a
+ * browser accepted it. A `null`/`undefined` return from the opener means a
  * popup blocker (or a host that does not allow popups) refused the open; the
  * caller reports `isError` to the app so it can offer a manual fallback.
  */
-export function openExternalUrl(url: string, open: OpenWindow = openInNewWindow): boolean {
+export function openExternalUrl(url: string, open: OpenWindow = openDetachedInNewWindow): boolean {
   try {
     const handle = open(url)
     return handle !== null && handle !== undefined
