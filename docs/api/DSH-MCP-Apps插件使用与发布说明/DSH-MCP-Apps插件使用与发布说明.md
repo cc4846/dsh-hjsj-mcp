@@ -2,7 +2,7 @@
 
 ## 说明
 
-本文说明 `dsh-hjsj-mcp` 插件的安装、HCM MCP 连接器配置、富视图（Interactive App）交互链路，以及版本递增与公司 Nexus 发布流程。插件把任意声明了 `_meta.ui.resourceUri` 的 MCP 工具结果渲染成卡片内嵌的交互式 App（Vue/HTML 页面），并允许该 App 通过宿主反向调用同一 MCP 服务器上的工具，例如列表翻页、按钮动作、表单提交。
+本文说明 `dsh-hjsj-mcp` 插件的安装、HCM MCP 连接器配置、富视图（Interactive App）交互链路，以及版本递增与 GitHub Release 发布流程。插件把任意声明了 `_meta.ui.resourceUri` 的 MCP 工具结果渲染成卡片内嵌的交互式 App（Vue/HTML 页面），并允许该 App 通过宿主反向调用同一 MCP 服务器上的工具，例如列表翻页、按钮动作、表单提交。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -10,7 +10,7 @@
 | 适用版本线 | 0.3.21 及以后（富视图反向调用依赖 0.3.21 起的结果 `_meta` 透传） |
 | 适用模块 | 插件宿主（DSH/DeepSeek Harness）+ MCP 连接器 + HCM MCP 服务端（`hcm-mcp`） |
 | 入口定位 | 插件 bundle patch id `mcp-apps`；客户端插槽 `tool.call.toolview`；RPC 路由 `/api` → `mcp-apps/*` |
-| 来源定位 | 源码 `src/`、`package.json`、`dsh/cordis.patch.yml`、`scripts/publish.sh`、`docs/configuration.md`、公司 Nexus 仓库元数据、实测运行结果 |
+| 来源定位 | 源码 `src/`、`package.json`、`dsh/cordis.patch.yml`、`.github/workflows/release.yml`、`docs/configuration.md`、实测运行结果 |
 
 插件是**自激活**的 DSH bundle：安装即通过 `dsh/cordis.patch.yml` 插入一行 `id: mcp-apps`，无需手工 `insert:`。
 
@@ -34,26 +34,7 @@ HCM 人员/薪酬等只读查询的交互式展示 | 是 | 列表卡片 + 服务
 
 ### 1. 安装
 
-通过公司 Nexus（推荐，支持界面点选升级）：
-
-```bash
-# 组仓库 npm_public 聚合 npm_store(宿主) + npm_proxy(npmmirror)，是默认读取入口
-dsh plugin --profile desktop add dsh-hjsj-mcp@0.3.21
-```
-
-通过 GitHub（无需发布，适合内网取不到 Nexus 的机器）：
-
-```bash
-dsh plugin --profile desktop add github:cc4846/dsh-hjsj-mcp
-```
-
-界面路径：**Plugins → + Add plugin**，输入包名或 `github:cc4846/dsh-hjsj-mcp` → Install。
-
-注意事项：
-
-1. Git 源不会在界面出现“可升级版本”列表，宿主只会把它标记为不可升级；需要跟随新版本时用 registry 源。
-2. 已经用 Git 源装过的机器，锁文件里固定的是旧提交；`pnpm add <同一个 git 规格>` 是空操作，必须 `pnpm update dsh-hjsj-mcp` 或显式带上 `#<commit>`。
-3. Git 源只换 SSH/HTTPS 形态，不解析新提交，因此不会自动取到最新 tag。
+从 [GitHub Releases](https://github.com/cc4846/dsh-hjsj-mcp/releases) 复制 `dsh-hjsj-mcp-X.Y.Z.tgz` 附件地址，在 **Plugins → + Add plugin** 中粘贴并安装。升级时使用新版本的附件地址。
 
 ### 2. 配置 HCM MCP 连接器
 
@@ -117,30 +98,7 @@ HCM 服务端的三个关键约束：
 
 ### 4. 版本递增与发布
 
-前置：Node.js ≥ 22、仓库在 `main`、工作区干净、`~/.npmrc` 里已有可发布令牌（或传 `NPM_TOKEN`）。
-
-```bash
-# 1) 改代码并自测
-pnpm test            # 或 npx vitest run
-npx tsc --noEmit
-
-# 2) 提交改动
-git add -A && git commit -m "fix: ..."
-
-# 3) 递增版本并发布到 npm_store（宿主仓库，组仓库只读）
-bash scripts/publish.sh --bump --registry http://jn.hjsoft.com.cn:8081/repository/npm_store/
-
-# 4) 提交版本号并打标签
-git add package.json lib && git commit -m "chore: 0.3.22"
-git tag -a v0.3.22 -m "v0.3.22"
-git push origin main --follow-tags     # 或 git push origin main && git push origin v0.3.22
-```
-
-版本号规则：`--bump` 对 `X.Y.Z-hjsj.N` 递增 N，对正式版 `X.Y.Z` 递增 patch。脚本只改 `package.json` 版本，**不会**自动提交或打 tag。
-
-发布到组仓库 `npm_public` 会失败（Nexus OSS 的组仓库只读），必须指向宿主仓库 `npm_store`；读取端仍用组仓库 `npm_public`。
-
-历史标签现状：本地已有 `v0.2.0`–`v0.3.1` 共 10 个标签，但远端一个都没有推送过；需要补推时执行 `git push origin --tags`。
+按[发布约定](../../release-workflow.md)更新版本、变更记录和构建产物。提交进入 `main` 后，推送与包版本匹配的新 `v*` tag；GitHub Actions 会验证并打包，再上传 `.tgz` 到 GitHub Release。不向 npm registry 发布。
 
 ## 处理流程
 
@@ -175,7 +133,7 @@ flowchart TD
 `query_employee_list` | MCP 工具 | 按条件查询员工列表，返回远程分页视图 | `conditions`、`page`、`pageSize` | 列表视图 + `pagination` | HCM MCP 服务端
 `hcm_rich_view_page` | MCP 工具（仅 App 可见） | 富视图远程翻页 | `queryRef`、`resourceId`、`actionId`、`page`、`pageSize` | 新视图 + 刷新后的 `_meta` | HCM MCP 服务端
 `hcm_rich_view_action` | MCP 工具（仅 App 可见） | 富视图动作按钮 | `queryRef`、`resourceId`、`actionId` | 动作结果视图 | HCM MCP 服务端
-`publish.sh` | 脚本 | 预检 → 构建 → 测试 → 发布 → 校验 | `--registry`、`--tag`、`--bump`、`--skip-tests`、`--dry-run` | 发布结果与仓库校验 | `scripts/publish.sh`
+`Release` | GitHub Actions | 校验、构建、测试、发布附件 | 包版本对应的 `v*` tag | GitHub Release 和 `.tgz` 附件 | `.github/workflows/release.yml`
 
 ## 配置项
 
@@ -251,7 +209,6 @@ App 点击第 2 页时，宿主转发的等价调用：
 
 1. HCM MCP 服务端的 `queryRef` 有效期与失效后的降级行为：待确认（服务端未在本仓库，未取得该实现）。
 2. 生产环境 HCM MCP 端点地址与网关鉴权方式：待确认（本文示例为本机联调地址）。
-3. 历史标签 `v0.2.0`–`v0.3.1` 是否需要补推到远端：待确认（当前远端无任何标签）。
 
 ## 来源清单
 
@@ -262,7 +219,6 @@ App 点击第 2 页时，宿主转发的等价调用：
 - `src/session-store.ts`（App 会话令牌与有效期）
 - `src/index.ts`（`mcp-apps/*` RPC 路由与 `tools/call` 校验）
 - `src/client/McpAppToolView.tsx`（iframe 沙箱、AppBridge、尺寸与折叠）
-- `scripts/publish.sh`（发布参数、认证与版本递增规则）
+- [发布约定](../../release-workflow.md)（版本递增与 GitHub Release 流程）
 - `docs/configuration.md`（配置参考与 UI/YAML 能力对照）
-- 公司 Nexus 仓库元数据（`npm_public` 组成员 `npm_store`、`npm_proxy`；`dsh-hjsj-mcp@0.3.21` 已发布）
 - 实测运行结果（`hcm-mcp` 服务端 `tools/list`、`resources/read`、`query_employee_list`、`hcm_rich_view_page` 响应）

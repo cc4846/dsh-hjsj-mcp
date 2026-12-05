@@ -7,7 +7,7 @@
 - 除非用户**明确要求发版**（“发版 / 发布 / 升级版本 / 出个版本”），否则：
   - **不要**改 `package.json` 的 `version`；
   - **不要**打 `v*` tag；
-  - **不要**运行 `scripts/publish.sh`；
+  - **不要**推送发布 tag 或手动创建 GitHub Release；
   - **不要**升级本机 `~/.dsh/profiles/desktop`。
 - 一个修复 + 一个图标 = **一次发版**，不是两次。改动攒在分支上，由用户决定何时合并、何时发。
 - 变更记录写进 `CHANGELOG.md` 的 `## [Unreleased]`；只有发版时才提升为 `## [X.Y.Z] - YYYY-MM-DD`。
@@ -25,6 +25,4 @@
 
 ## 发布链路（本 fork）
 
-- 发布目标：Nexus `npm_store`，由 `scripts/publish.sh` 完成（默认值就是它）。
-- 用户侧安装源：`npm_public` group（`npm_store` + `npm_proxy`），即 `~/.npmrc` 的默认 registry。
-- 本 fork **不使用** `.github/workflows/release.yml` 发布（它面向 npmjs 的 OIDC 发布，在本 fork 上从未执行过）；tag 只用来标记版本，发布一律走 `scripts/publish.sh`。
+- 只通过 GitHub Release 分发。推送指向 `main` 且匹配包版本的 `v*` tag 后，`.github/workflows/release.yml` 构建、测试并上传 `.tgz` 附件。

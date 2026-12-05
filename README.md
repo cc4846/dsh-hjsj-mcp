@@ -62,26 +62,17 @@ Compared with upstream, this fork adds three things the HCM (华建数智) MCP s
 
 ### 1. Install the plugin
 
-This fork publishes to the company Nexus (`npm_store`, readable through the `npm_public` group). Install it from there:
+Copy the URL of `dsh-hjsj-mcp-X.Y.Z.tgz` from the **Assets** section of a [GitHub Release](https://github.com/cc4846/dsh-hjsj-mcp/releases). Use the `.tgz` asset, not GitHub's source archive.
 
-```bash
-# npm_public is the group that aggregates npm_store (hosted) + npm_proxy (npmmirror)
-dsh plugin --profile desktop add dsh-hjsj-mcp@0.3.21
-```
-
-In DSH, open **Plugins** → **+ Add plugin**, enter `dsh-hjsj-mcp@0.3.21`, and click **Install**:
+In DSH, open **Plugins** → **+ Add plugin**, paste the asset URL, and click **Install**:
 
 ![Plugins nav](docs/screenshots/dsh-plugins-nav.png)
 
-A registry install is what makes the UI offer upgrades; a Git install shows as "not updatable".
-
-Still supported, but it never shows an upgrade list and locks the resolved commit:
+Or use the DSH CLI (replace `X.Y.Z` with a published version):
 
 ```bash
-dsh plugin --profile desktop add github:cc4846/dsh-hjsj-mcp
+dsh plugin --profile desktop add https://github.com/cc4846/dsh-hjsj-mcp/releases/download/vX.Y.Z/dsh-hjsj-mcp-X.Y.Z.tgz
 ```
-
-> The host checks GitHub connectivity before installing. If your network reaches GitHub slowly (proxy, TLS backend, company gateway), raise the host plugin-manager's `githubConnectionTimeoutMs` (default `5000`) in the profile's `cordis.patch.yml`; otherwise the install stops at `step: 'check'` without touching the profile.
 
 `dsh-hjsj-mcp` is a self-activating DSH bundle (patch id `mcp-apps`) — no manual `insert:` entry is needed.
 
@@ -183,8 +174,6 @@ npm test
 ```
 
 `npm run build` (tsdown) emits `lib/`; `lib/client.js` is the loader-only browser bundle. See [CONTRIBUTING.md](CONTRIBUTING.md) for the release process.
-
-Publishing to the company Nexus registry: `bash scripts/publish.sh --registry <hosted-repo-url>` (see the script's `-h`).
 
 ## License
 

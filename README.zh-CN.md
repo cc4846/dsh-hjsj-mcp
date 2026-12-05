@@ -62,19 +62,17 @@
 
 ### 1. 安装插件
 
-本 fork **没有发布到 npm 仓库**，直接从 GitHub 安装：
+从 [GitHub Releases](https://github.com/cc4846/dsh-hjsj-mcp/releases) 的 **Assets** 复制 `dsh-hjsj-mcp-X.Y.Z.tgz` 的地址，不要复制 GitHub 自动生成的源码压缩包地址。
 
-在 DSH 里打开 **插件 → + Add plugin**，输入 `github:cc4846/dsh-hjsj-mcp`，点 **Install**：
+在 DSH 里打开 **插件 → + Add plugin**，粘贴附件地址，点 **Install**：
 
 ![插件入口](docs/screenshots/dsh-plugins-nav.png)
 
-或用 DSH CLI：
+或使用 DSH CLI（把 `X.Y.Z` 换成已发布的版本号）：
 
 ```bash
-dsh plugin --profile desktop add github:cc4846/dsh-hjsj-mcp
+dsh plugin --profile desktop add https://github.com/cc4846/dsh-hjsj-mcp/releases/download/vX.Y.Z/dsh-hjsj-mcp-X.Y.Z.tgz
 ```
-
-> 宿主在安装前会先检查 GitHub 连通性。网络到 GitHub 较慢（代理、TLS 后端、公司网关）时，把 profile 的 `cordis.patch.yml` 里 plugin-manager 的 `githubConnectionTimeoutMs`（默认 `5000`）调大；否则安装会停在 `step: 'check'`，profile 不会改动。
 
 `dsh-hjsj-mcp` 是自激活的 DSH bundle（patch id 为 `mcp-apps`），不需要手写 `insert:`。
 
@@ -176,8 +174,6 @@ npm test
 ```
 
 `npm run build`（tsdown）产出 `lib/`；`lib/client.js` 是 loader-only 浏览器 bundle。发布流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-发布到公司 Nexus：`bash scripts/publish.sh --registry <hosted-repo-url>`（见脚本 `-h`）。
 
 ## 许可
 
