@@ -33,7 +33,7 @@
 
 1. 不改 `package.json` 的 `version`；
 2. 不打 tag；
-3. 不跑 `scripts/publish.sh`。
+3. 不手动创建 GitHub Release。
 
 变更记录写在 [CHANGELOG.md](../CHANGELOG.md) 的 `## [Unreleased]` 下，按 `Added / Changed / Fixed / Removed` 分类。
 
@@ -55,7 +55,7 @@
    - 修 bug → patch（`0.3.22` → `0.3.23`）
    - 新功能、不破坏兼容 → minor（`0.3.22` → `0.4.0`）
    - 破坏性变更 → major
-   - 预发/试装 → `X.Y.Z-hjsj.N`（`scripts/publish.sh --bump` 就是按这个后缀递增）
+   - 预发/试装 → `X.Y.Z-hjsj.N`（工作流会标记为预发布）
 
 3. **同一提交里改三样东西**：
    - `package.json` 的 `version`；
@@ -70,19 +70,9 @@
    git push origin main vX.Y.Z
    ```
 
-6. **发布到公司仓库**：
-   ```bash
-   bash scripts/publish.sh          # 默认就发 npm_store
-   ```
-   脚本会自动校验：在 `main`、工作区干净、版本未发布过、`CHANGELOG` 有对应段落、tarball 里有 `lib/`。
+6. **确认自动发布**：推送 tag 会触发 [Release 工作流](../.github/workflows/release.yml)。工作流检查 tag 与包版本一致、提交在 `main` 历史中、正式版有变更记录，随后构建、测试并上传 `dsh-hjsj-mcp-X.Y.Z.tgz` 到 [GitHub Releases](https://github.com/cc4846/dsh-hjsj-mcp/releases)。不向任何 npm registry 发布。
 
-7. **升级本机 profile**（`~/.dsh/profiles/desktop`）：
-   ```bash
-   pnpm add dsh-hjsj-mcp@X.Y.Z
-   ```
-   完后重启桌面端 + 硬刷新，确认插件面板显示新版本号。
-
-8. **收尾**：确认这次发版真的解决了问题；`CHANGELOG` 的版本段与 tag、npm 上的版本三者一致。
+7. **试装与收尾**：按 [README](../README.zh-CN.md#1-安装插件) 使用 Release 附件安装，重启桌面端并确认版本和功能。
 
 ## 不要做的事
 
@@ -90,9 +80,8 @@
 | --- | --- |
 | 改一行文档就来个 `0.3.23` | 版本号是给用户的承诺，不是提交计数器 |
 | 每个 commit 都 bump 一次 | `main` 上会堆出一串没有意义的版本 |
-| 发布了又移动 tag | Nexus 上同名版本不能覆盖，只能发新版本；移动 tag 只会让 tag 与产物对不上 |
+| 发布了又移动 tag | 移动 tag 会让已分发的产物和源码对不上，应发新版本 |
 | 手上还有半成品就发版 | 用户装到的是半成品，回滚成本又落在用户身上 |
-| 在分支上直接 `publish.sh` | 脚本会拦（不在 `main`），别用 `--allow-dirty` 绕 |
 
 ## 例外
 
@@ -113,4 +102,4 @@
 
 - [CONTRIBUTING.md](../CONTRIBUTING.md) — 开发环境、脚本、CI
 - [CHANGELOG.md](../CHANGELOG.md) — 变更记录
-- `scripts/publish.sh` — 发布脚本，带全部预检
+- [Release 工作流](../.github/workflows/release.yml) — 校验、打包并发布 GitHub Release

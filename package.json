@@ -67,9 +67,7 @@
     "test": "vitest run",
     "test:artifact": "pnpm build && vitest run --config vitest.artifact.config.ts",
     "test:smoke": "node scripts/smoke-dsh.mjs",
-    "typecheck": "tsc --noEmit",
-    "prepublishOnly": "npm run typecheck && npm test",
-    "publish:nexus": "bash scripts/publish.sh"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.1",

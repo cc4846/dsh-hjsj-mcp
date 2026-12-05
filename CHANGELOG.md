@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Tagged versions are distributed exclusively as verified `.tgz` assets on GitHub Releases. Removed the internal Nexus publishing script and the npm publishing steps.
+
 ## [0.3.23] - 2026-12-04
 
 ### Fixed

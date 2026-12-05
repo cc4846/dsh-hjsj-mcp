@@ -13,6 +13,7 @@ import { startMockLlmServer } from '@deepseek-ai/dsh-llm-mock-server'
 import { chromium } from '@playwright/test'
 
 const repo = path.resolve(import.meta.dirname, '..')
+const { name: packageName } = JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8'))
 const tarball = process.argv[2] && path.resolve(process.argv[2])
 if (!tarball) {
   console.error('Usage: node scripts/smoke-dsh.mjs <packed-plugin.tgz> [--policy=allow|deny|approve]')
@@ -248,11 +249,11 @@ try {
   log('verified session-title-llm disabled in DSH-composed profile config')
 
   const profilePackage = JSON.parse(await readFile(path.join(profile, 'package.json'), 'utf8'))
-  if (profilePackage.dependencies?.['dsh-mcp-apps'] !== `file:${tarball}`) {
-    throw new Error(`Profile did not record the packed artifact dependency: ${profilePackage.dependencies?.['dsh-mcp-apps']}`)
+  if (profilePackage.dependencies?.[packageName] !== `file:${tarball}`) {
+    throw new Error(`Profile did not record the packed artifact dependency: ${profilePackage.dependencies?.[packageName]}`)
   }
   const require = createRequire(path.join(profile, 'package.json'))
-  const installedPackageJson = require.resolve('dsh-mcp-apps/package.json')
+  const installedPackageJson = require.resolve(`${packageName}/package.json`)
   const installedPackagePath = await realpath(installedPackageJson)
   const relativeInstallPath = path.relative(await realpath(profile), installedPackagePath)
   if (relativeInstallPath.startsWith(`..${path.sep}`) || path.isAbsolute(relativeInstallPath) || installedPackagePath.startsWith(`${repo}${path.sep}`)) {

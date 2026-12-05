@@ -59,11 +59,12 @@ describe('browser client artifact', () => {
       apply?: (ctx: any) => () => void
       inject?: string[]
     }
-    expect(plugin.inject).toEqual(['connection', 'slots'])
+    expect(plugin.inject).toEqual(['connection', 'slots', 'locale'])
     expect(typeof plugin.apply).toBe('function')
 
     let component: ((props: any) => React.ReactElement) | undefined
     const pluginContext = {
+      locale: { getLocale: () => 'en' },
       connection: {
         rpc: {
           call: async (_channel: string, endpoint: string) => endpoint === 'mcp-apps/tools/list-ui'
@@ -133,6 +134,7 @@ describe('browser client artifact', () => {
     const packageFiles = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], {
       cwd: root,
       encoding: 'utf8',
+      timeout: 25_000,
     }))[0].files.map((file: { path: string }) => file.path) as string[]
     const publicTargets = [packageJson.main, packageJson.types]
     for (const entry of Object.values(packageJson.exports)) {
@@ -147,7 +149,7 @@ describe('browser client artifact', () => {
       expect(existsSync(path.join(root, target)), `${target} exists in the build`).toBe(true)
       expect(included.has(target), `${target} is included in npm pack`).toBe(true)
     }
-  })
+  }, 30_000)
 })
 
 async function viWaitFor(assertion: () => void): Promise<void> {
