@@ -1,9 +1,19 @@
 name: Release
 
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable version, e.g. 0.3.25 (without v)'
+        required: true
+        type: string
   push:
     tags:
       - 'v*'
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -19,26 +29,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify tag matches package.json version
-        run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $PKG_VERSION"
-            exit 1
-          fi
-          if [[ "$PKG_VERSION" != *-* ]] && ! grep -qF "## [$PKG_VERSION] - " CHANGELOG.md; then
-            echo "::error::Missing changelog section for $PKG_VERSION"
-            exit 1
-          fi
-
-      - name: Verify tagged commit is on main
-        run: |
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::Tagged commit $GITHUB_SHA is not reachable from origin/main"
-            exit 1
-          fi
-
       - name: Install pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
 
@@ -48,11 +38,39 @@ jobs:
           node-version: 22
           cache: 'pnpm'
 
+      - name: Prepare or verify release version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$GITHUB_SHA" = "$(git rev-parse origin/main)"
+            TAG="v$REQUESTED_VERSION"
+            if git show-ref --verify --quiet "refs/tags/$TAG"; then
+              test "$(git rev-parse "$TAG^{commit}")" = "$GITHUB_SHA"
+              node scripts/prepare-release.mjs "$REQUESTED_VERSION" --resume
+            else
+              node scripts/prepare-release.mjs "$REQUESTED_VERSION"
+              echo 'CREATE_RELEASE_COMMIT=true' >> "$GITHUB_ENV"
+            fi
+          else
+            TAG="$GITHUB_REF_NAME"
+            PKG_VERSION="$(node -p "require('./package.json').version")"
+            test "v$PKG_VERSION" = "$TAG"
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+            if [[ "$PKG_VERSION" != *-* ]]; then
+              grep -qF "## [$PKG_VERSION] - " CHANGELOG.md
+            fi
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Type check, test, build, and verify artifact
         run: |
+          node --test scripts/prepare-release.test.mjs
           pnpm typecheck
           pnpm test
           pnpm test:artifact
@@ -60,8 +78,8 @@ jobs:
       - name: Pack and smoke test release artifact
         run: |
           mkdir -p dist
-          pnpm pack --pack-destination dist
           PACKAGE_TARBALL="./dist/$(node -p "const {name, version} = require('./package.json'); name + '-' + version + '.tgz'")"
+          pnpm pack --pack-destination dist
           test -f "$PACKAGE_TARBALL"
           echo "PACKAGE_TARBALL=$PACKAGE_TARBALL" >> "$GITHUB_ENV"
           pnpm exec playwright install --with-deps chromium
@@ -69,13 +87,57 @@ jobs:
             pnpm test:smoke "$PACKAGE_TARBALL" --policy="$policy"
           done
 
-      - name: Publish the verified tarball to GitHub Releases
+      - name: Commit and atomically push version and tag
+        if: env.CREATE_RELEASE_COMMIT == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          release_flags=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            release_flags+=(--prerelease)
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- package.json CHANGELOG.md
+          git add -u -- lib
+          git commit -m "chore(release): prepare $RELEASE_TAG"
+          git tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"
+          gh auth setup-git
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$RELEASE_TAG"
+
+      - name: Publish verified release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ASSETS=("$PACKAGE_TARBALL")
+          FLAGS=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            FLAGS+=(--prerelease --latest=false)
+          else
+            FIXED_TARBALL="./dist/$(node -p "require('./package.json').name + '.tgz'")"
+            cp "$PACKAGE_TARBALL" "$FIXED_TARBALL"
+            ASSETS+=("$FIXED_TARBALL")
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              FLAGS+=(--latest)
+            fi
           fi
-          gh release create "$GITHUB_REF_NAME" "$PACKAGE_TARBALL" \
-            --verify-tag --generate-notes "${release_flags[@]}"
+          if gh release view "$RELEASE_TAG" --json isDraft > /tmp/release-state.json 2>/dev/null; then
+            if [[ "$(jq -r .isDraft /tmp/release-state.json)" == true ]]; then
+              gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+              gh release edit "$RELEASE_TAG" --draft=false "${FLAGS[@]}"
+            fi
+          else
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" --verify-tag --generate-notes --draft "${FLAGS[@]}"
+            gh release edit "$RELEASE_TAG" --draft=false "${FLAGS[@]}"
+          fi
+          for asset in "${ASSETS[@]}"; do
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+              --output "/tmp/$(basename "$asset")" \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$(basename "$asset")"
+          done
+          if [[ "$RELEASE_TAG" != *-* ]]; then
+            cmp "/tmp/$(basename "$PACKAGE_TARBALL")" "/tmp/$(basename "$FIXED_TARBALL")"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+                --output /tmp/market-latest.tgz \
+                "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$(basename "$FIXED_TARBALL")"
+              cmp "/tmp/$(basename "$FIXED_TARBALL")" /tmp/market-latest.tgz
+            fi
+          fi

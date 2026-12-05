@@ -45,9 +45,19 @@
 - 合并进 `main` **不等于发版**。可以合很多次、隔几天再发；
 - 合进去但未发布的改动，`CHANGELOG` 一直待在 `Unreleased` 里，这是正常状态。
 
-## 发版（一次完整动作）
+## 在 GitHub Actions 发布正式版
 
-只有想把一批改动交付出去时，才在 `main` 上做这一组动作，**一次做完**：
+1. 把本次要发布的改动合并到 `main`，确认 CI 通过，并在 `## [Unreleased]` 下写好发布说明。
+2. 打开 [Actions → Release](https://github.com/cc4846/dsh-hjsj-mcp/actions/workflows/release.yml)，点击 **Run workflow**，选择 `main`，填写下一正式版本号，例如 `0.3.25`。如果 `release` 环境要求审批，按 GitHub 提示批准。
+3. 工作流更新版本和变更记录，运行类型检查、单元测试、构建及三种授权策略的安装冒烟测试。验证通过后一起推送版本提交和 tag，然后上传 `dsh-hjsj-mcp-X.Y.Z.tgz` 和内容相同的 `dsh-hjsj-mcp.tgz`，并验证公开下载。仓库规则需要允许 Actions 写入 `main` 和创建发布 tag。
+
+如果推送成功后发布失败，且 `main` 仍指向该版本提交，可通过 **Run workflow** 输入同一版本重试。工作流复用现有提交和 tag。
+
+首个固定名附件公开可下载后，把市场条目的 `tarball` 一次性切到 `https://github.com/cc4846/dsh-hjsj-mcp/releases/latest/download/dsh-hjsj-mcp.tgz`。后续正式版沿用该链接，市场可以据此检查更新。
+
+## 手动打 Tag（也适用于预发布）
+
+如需在本地准备版本，可在 `main` 上执行以下步骤：
 
 1. **准备**：`main`、工作区干净、CI 绿（`pnpm typecheck && pnpm test`）。
 
