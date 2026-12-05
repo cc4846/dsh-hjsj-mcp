@@ -7,7 +7,7 @@
 [![Cordis](https://img.shields.io/badge/Cordis-v4.0-7952b3.svg?style=flat-square)](https://cordis.moe/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
 
-**HCM（华建数智）定制版，fork 自 [dsh-mcp-apps](https://github.com/katticot/dsh-mcp-apps)。** 在 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 网页聊天里把 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)（SEP-1865）渲染成沙箱 iframe，并内置 MCP Servers 管理界面、Elicitation、Tasks 与 OAuth。
+**宏景HCM 定制版，fork 自 [dsh-mcp-apps](https://github.com/katticot/dsh-mcp-apps)。** 在 [DeepSeek Harness（DSH）](https://github.com/deepseek-ai/deepseek-harness) 网页聊天里把 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)（SEP-1865）渲染成沙箱 iframe，并内置 MCP Servers 管理界面、Elicitation、Tasks 与 OAuth。
 
 相对上游，这个 fork 补了三处 HCM MCP 服务需要的能力：
 

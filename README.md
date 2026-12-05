@@ -9,7 +9,7 @@ English | [简体中文](README.zh-CN.md)
 
 **HCM-tailored fork of [dsh-mcp-apps](https://github.com/katticot/dsh-mcp-apps).** It renders [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) (SEP-1865) as sandboxed interactive iframes in [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness) web chat, with a built-in MCP Servers UI, Elicitation, Tasks, and OAuth.
 
-Compared with upstream, this fork adds three things the HCM (华建数智) MCP servers need:
+Compared with upstream, this fork adds three things the 宏景HCM MCP servers need:
 
 - **`ui/open-link` support**: apps may ask the host to open a validated `http(s)` link in a new tab; the host advertises `openLinks` and answers `{ isError: true }` when the URL is rejected or `window.open` fails.
 - **Loopback `http`/`ws` in app CSP**: a local Vite dev server (`http://127.0.0.1:5173`) can be embedded; plaintext origins are allowed only on loopback hosts.
