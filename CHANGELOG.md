@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.24] - 2026-12-05
+
+### Security
+
+- Updated the MCP TypeScript SDK to 1.32.2 and Zod to 4.6.7 so release builds include the upstream security fixes.
+
 ### Changed
 
 - Tagged versions are distributed exclusively as verified `.tgz` assets on GitHub Releases. Removed the internal Nexus publishing script and the npm publishing steps.
