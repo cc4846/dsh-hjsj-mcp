@@ -10,6 +10,8 @@ export default defineConfig({
   test: {
     // `.claude/worktrees/**` holds stale copies of this suite from an agent
     // worktree; collecting it ran ~18 spec files twice and inflated the count.
-    exclude: [...configDefaults.exclude, 'tests/client-bundle.spec.ts', '.claude/**'],
+    // `scripts/**` holds node:test files run by `node --test` (release workflow),
+    // which Vitest reports as an empty suite when it collects them.
+    exclude: [...configDefaults.exclude, 'tests/client-bundle.spec.ts', '.claude/**', 'scripts/**'],
   },
 })

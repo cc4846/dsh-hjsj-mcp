@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **DSH `0.3.0-rc.1` is now the tested runtime.** The `@deepseek-ai/dsh-*` peer ranges are `^0.2.1-rc.5 || ^0.3.0-rc.1`, so the plugin installs on both the previous `0.2.x` line and `0.3.x` instead of being refused by the host's compatibility check, and the development dependencies moved to DSH `0.3.0-rc.1` with Cordis `4.2.0`. Client code compiles against React 19 (`react`/`react-dom` `^19.3.1`, `@types/react`/`@types/react-dom` `~19.3`), the runtime the 0.3 client provides. [`docs/dsh-compatibility.md`](docs/dsh-compatibility.md) records the new baseline and the host-contract change the bump required: `HostConnectionService` takes `(ctx, trustedHosts)` and reads its authenticator from the `connection.authentication` service.
 
+### Fixed
+
+- **`pnpm test` no longer fails before its own tests can run.** Vitest no longer collects the `node --test` scripts under `scripts/` (the release workflow runs them with `node --test`), and the all-in-one demo server no longer starts with a shebang, which Vitest's transform rejected when `tests/demo-server-smoke.spec.ts` imported it by path, so the suite failed at module scope on Windows.
+
 ## [0.3.24] - 2026-12-05
 
 ### Security
