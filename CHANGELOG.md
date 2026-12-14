@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.25] - 2026-12-14
+
 ### Changed
 
 - Stable GitHub Releases can be triggered from Actions and now include a fixed-name download for marketplace updates.
