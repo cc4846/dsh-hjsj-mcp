@@ -54,7 +54,7 @@
 ## 环境要求
 
 - Node.js `>= 22`、Cordis `>= 4.0.2`
-- DSH **0.3.x**，且使用 `web` profile 才有 iframe UI 渲染。`peerDependencies` 仍声明上游的 `^0.2.1-rc.5` 区间；本 fork 的开发和验证环境是 DSH 0.3.x。详见 [docs/dsh-compatibility.md](docs/dsh-compatibility.md)。
+- DSH **0.3.x**，且使用 `web` profile 才有 iframe UI 渲染。`peerDependencies` 同时接受 `0.2.x`（`^0.2.1-rc.5`）与 `0.3.x`（`^0.3.0-rc.1`）两条线；本 fork 的开发和验证环境是 DSH `0.3.0-rc.1`。详见 [docs/dsh-compatibility.md](docs/dsh-compatibility.md)。
 
 ---
 

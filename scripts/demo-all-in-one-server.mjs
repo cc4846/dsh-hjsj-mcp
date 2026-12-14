@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * All-in-one local demo MCP server for dsh-mcp-apps manual testing.
  *
