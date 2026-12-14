@@ -109,10 +109,11 @@ describe('DSH host contracts', () => {
         return () => {}
       }),
     }
-    const browserAuth = {
-      isAuthenticated: () => true,
-      authorizeIndex: () => true,
-      authenticatedUrl: (url: string) => url,
+    // 0.3.0 contract: Connection authenticates through the
+    // `connection.authentication` Cordis service instead of a constructor
+    // argument, so the test provides one and passes only the trusted hosts.
+    const authentication = {
+      authenticate: () => ({ rejection: 401 as const }),
     }
 
     const baseProviders = {
@@ -120,14 +121,14 @@ describe('DSH host contracts', () => {
       apply(ctx: Context) {
         ctx.provide('tools', tools)
         ctx.provide('webServer', webServer)
-        ctx.provide('credentials', {} as any)
+        ctx.provide('connection.authentication', authentication as any)
       },
     }
     const connectionProvider = {
       name: 'connection-contract-provider',
-      inject: ['credentials'],
+      inject: ['connection.authentication'],
       apply(ctx: Context) {
-        connection = new HostConnectionService(ctx, [], browserAuth as any)
+        connection = new HostConnectionService(ctx, [])
       },
     }
     const feature = { name, inject, apply: (ctx: Context) => apply(ctx, config) }
@@ -144,7 +145,7 @@ describe('DSH host contracts', () => {
     expect(firstFiber.state).not.toBe(0)
     expect(webRoutes.size).toBe(0)
     const handler = connection!.createSharedFetchHandler('/api')
-    // 0.2.1-rc.5 contract: dispatch identifies the calling Peer; exact routes
+    // 0.3.0 contract: dispatch identifies the calling Peer; exact routes
     // reject any non-owner principal.
     const peer = connection!.createPeer({ principal: { kind: 'owner' } })
     const response = await handler.fetch(new Request('http://dsh.internal/api/mcp-apps/tools/list-ui', {
@@ -187,10 +188,11 @@ describe('DSH host contracts', () => {
         return () => {}
       }),
     }
-    const browserAuth = {
-      isAuthenticated: () => true,
-      authorizeIndex: () => true,
-      authenticatedUrl: (url: string) => url,
+    // 0.3.0 contract: Connection authenticates through the
+    // `connection.authentication` Cordis service instead of a constructor
+    // argument, so the test provides one and passes only the trusted hosts.
+    const authentication = {
+      authenticate: () => ({ rejection: 401 as const }),
     }
 
     // Deliberately no `webServer` provider anywhere in this tree: a headless
@@ -201,14 +203,14 @@ describe('DSH host contracts', () => {
       name: 'headless-base-providers',
       apply(ctx: Context) {
         ctx.provide('tools', tools)
-        ctx.provide('credentials', {} as any)
+        ctx.provide('connection.authentication', authentication as any)
       },
     }
     const connectionProvider = {
       name: 'headless-connection-provider',
-      inject: ['credentials'],
+      inject: ['connection.authentication'],
       apply(ctx: Context) {
-        connection = new HostConnectionService(ctx, [], browserAuth as any)
+        connection = new HostConnectionService(ctx, [])
       },
     }
     const feature = { name, inject, apply: (ctx: Context) => apply(ctx, config) }

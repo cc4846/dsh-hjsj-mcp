@@ -54,7 +54,7 @@ Compared with upstream, this fork adds three things the 宏景HCM MCP servers ne
 ## Requirements
 
 - Node.js `>= 22` and Cordis `>= 4.0.2`
-- DSH **0.3.x** with a `web` profile for the iframe UI. `peerDependencies` still declare the upstream `^0.2.1-rc.5` range; DSH 0.3.x is what this fork is developed and tested against. See [docs/dsh-compatibility.md](docs/dsh-compatibility.md).
+- DSH **0.3.x** with a `web` profile for the iframe UI. `peerDependencies` accept both the `0.2.x` line (`^0.2.1-rc.5`) and the `0.3.x` line (`^0.3.0-rc.1`); DSH `0.3.0-rc.1` is what this fork is developed and tested against. See [docs/dsh-compatibility.md](docs/dsh-compatibility.md).
 
 ---
 
