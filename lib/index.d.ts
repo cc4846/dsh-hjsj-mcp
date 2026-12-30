@@ -20,6 +20,8 @@ type AppMessagesSetting = 'deny' | 'approve' | 'allow';
 type ElicitationSetting = 'deny' | 'form' | 'url' | 'all';
 interface StdioServerConfig {
   transport: 'stdio';
+  /** Optional human-readable name shown in the UI; the map key remains the stable server ID. */
+  displayName?: string;
   command: string;
   args?: string[];
   env?: Record<string, string>;
@@ -56,6 +58,8 @@ interface OAuthOptions {
 type OAuthGrantType = 'authorization_code' | 'client_credentials';
 interface RemoteServerConfig {
   transport: 'sse' | 'streamable-http';
+  /** Optional human-readable name shown in the UI; the map key remains the stable server ID. */
+  displayName?: string;
   url: string;
   headers?: Record<string, string>;
   toolCallTimeoutMs?: number;

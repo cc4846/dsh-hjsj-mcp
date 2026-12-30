@@ -62,6 +62,23 @@ describe('McpAppsStatusSection', () => {
     expect(detail).toBeNull()
   })
 
+  it('shows displayName while keeping the internal server ID for selection and actions', async () => {
+    const call = vi.fn(async () => ({
+      ok: true as const,
+      value: [makeStatus({ displayName: '数据分析' })],
+    }))
+    await renderSection(call)
+
+    const row = container!.querySelector('[data-mcp-apps-status-row="analytics"]')!
+    expect(row.textContent).toContain('数据分析')
+    expect(row.textContent).not.toContain('analytics')
+    const rowButton = getRowButton('analytics')
+    await act(async () => {
+      rowButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(container!.querySelector('[data-mcp-apps-status-detail="analytics"]')).not.toBeNull()
+  })
+
   it('expanding a row reveals tool names grouped by visibility', async () => {
     const call = vi.fn(async () => ({ ok: true as const, value: [makeStatus()] }))
     await renderSection(call)

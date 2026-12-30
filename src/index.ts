@@ -6,7 +6,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ApprovalService, ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { Config, normalizeAppMessagesSetting, type RemoteServerConfig, type ServerConfig } from './config'
 import { validateAppMessageContent, appMessageProvenancePrefix, sanitizeProvenanceName } from './app-message'
-import { APP_MESSAGE_WINDOW_MS, MAX_APP_MESSAGES_PER_WINDOW } from './constants'
+import { APP_MESSAGE_WINDOW_MS, MAX_APP_MESSAGES_PER_WINDOW, MAX_SERVER_DISPLAY_NAME_LENGTH } from './constants'
 import { ElicitationBroker } from './elicitation-store'
 import { TaskStore } from './task-store'
 import { AppSessionStore } from './session-store'
@@ -472,6 +472,17 @@ export function apply(ctx: Context, config: Config) {
                 && (typeof params.maxMessageBytes !== 'number' || !Number.isFinite(params.maxMessageBytes) || params.maxMessageBytes < 1)) {
                 return failure('bad-request', 'maxMessageBytes must be a positive number')
               }
+              let requestedDisplayName: string | undefined
+              if (params.displayName !== undefined) {
+                if (typeof params.displayName !== 'string' || /[\r\n\0]/.test(params.displayName)) {
+                  return failure('bad-request', 'displayName must be a single-line string')
+                }
+                const trimmedDisplayName = params.displayName.trim()
+                if (trimmedDisplayName.length > MAX_SERVER_DISPLAY_NAME_LENGTH) {
+                  return failure('bad-request', `displayName must be at most ${MAX_SERVER_DISPLAY_NAME_LENGTH} characters`)
+                }
+                requestedDisplayName = trimmedDisplayName || undefined
+              }
 
               const rawUrl = typeof params.url === 'string' ? params.url.trim() : ''
               if (!rawUrl) return failure('bad-request', 'Missing url parameter')
@@ -580,11 +591,15 @@ export function apply(ctx: Context, config: Config) {
                 const reconnectOptions = params.reconnectOptions !== undefined
                   ? params.reconnectOptions
                   : existing?.reconnectOptions
+                const displayName = params.displayName === undefined
+                  ? existing?.displayName
+                  : requestedDisplayName
                 const shouldClearOAuth = originChanged || (Boolean(existing?.oauth) && nextOAuth === undefined)
 
                 const candidateConfig: RemoteServerConfig = {
                   transport,
                   url: rawUrl,
+                  ...(displayName ? { displayName } : {}),
                   ...(nextHeaders ? { headers: nextHeaders } : {}),
                   ...(nextOAuth !== undefined ? { oauth: nextOAuth } : {}),
                   ...(toolCallTimeoutMs !== undefined ? { toolCallTimeoutMs } : {}),

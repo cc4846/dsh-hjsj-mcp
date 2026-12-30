@@ -26,8 +26,8 @@
 ## 功能
 
 - **交互式 MCP Apps（`ui://`）**：把声明了 `_meta.ui.resourceUri` 的工具（[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)，SEP-1865）渲染为沙箱 iframe，自动生成 CSP、带 `Interactive App` 标记与防塌陷行为。明文 `http`/`ws` 源只对回环主机放行，本地开发服务器可以直接内嵌。
-- **内置 MCP Servers 管理界面**：在 **插件 → MCP Servers** 里添加、探测、编辑、热重载、查看远端 MCP 服务器，无需重启 DSH。
-- **App 动作（`tools/call` 与 `ui/message`）**：按服务器开关 `allowAppToolCalls`（默认 `'deny'`）与 `allowAppMessages`（默认 `'approve'`，带来源标记与频率限制）。
+- **内置 MCP Servers 管理界面**：在 **插件 → dsh-hjsj-mcp → 设置** 里拖拽导入 `mcp.json`、编辑、热重载、查看远端 MCP 服务器，无需重启 DSH。
+- **App 动作（`tools/call` 与 `ui/message`）**：按服务器开关 `allowAppToolCalls`（默认 `'deny'`，`mcp.json` 导入默认 `'allow'`）与 `allowAppMessages`（默认 `'approve'`，带来源标记与频率限制）。
 - **宿主链接跳转（`ui/open-link`）**：App 可请求宿主在新标签页打开经校验的 `http(s)` 链接；宿主声明 `openLinks`，URL 被拒或 `window.open` 失败时返回 `{ isError: true }`。
 - **MCP 资源读取工具**：`list_mcp_resources({ server? })` 与 `read_mcp_resource({ server, uri })` 两个通用工具（与 Claude Code 的 `ListMcpResources`/`ReadMcpResource` 同形态）汇总所有已连接服务器的资源（例如 `hrms://…/query-rules`），让「先读 resources/read 再调用」的工具真正可用；`ui://` 的 App 文档不暴露。
 - **MCP Elicitation（`form` + `url`）**：支持 [MCP Elicitation（`2025-11-25`）](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) 的表单/URL 提示（宿主级遮罩），并在 `-32042`（`UrlElicitationRequired`）时自动重试一次。
@@ -54,7 +54,7 @@
 ## 环境要求
 
 - Node.js `>= 22`、Cordis `>= 4.0.2`
-- DSH **0.3.x**，且使用 `web` profile 才有 iframe UI 渲染。`peerDependencies` 同时接受 `0.2.x`（`^0.2.1-rc.5`）与 `0.3.x`（`^0.3.0-rc.1`）两条线；本 fork 的开发和验证环境是 DSH `0.3.0-rc.1`。详见 [docs/dsh-compatibility.md](docs/dsh-compatibility.md)。
+- DSH `>= 0.3.0-rc.1 < 1.0.0-0`（含 `0.x` 预发布版），且使用 `web` profile 才有 iframe UI 渲染。该范围声明在 `engines.dsh`（并同步到 `@deepseek-ai/dsh-*` 的 peer 范围）；本 fork 的验证基线是 DSH `0.4.0-rc.1`，并新增定时 CI 巡检跟进新版本。详见 [docs/dsh-compatibility.md](docs/dsh-compatibility.md)。
 
 ---
 
@@ -80,11 +80,11 @@ dsh plugin --profile desktop add https://github.com/cc4846/dsh-hjsj-mcp/releases
 
 **通过 DSH 界面（远端服务器推荐）：**
 
-1. 打开 **插件 → MCP Servers**。
-2. 点 **Add server**，粘贴远端 MCP 端点 URL（`streamable-http` 或 `sse`）。
-3. DSH 会自动探测传输方式与认证方式（`None`、`Header`、`OAuth`、`M2M`），保存到 `~/.dsh/mcp-apps/servers.json` 并立即连接，无需重启。
+1. 准备 `mcp.json`，使用常见格式 `{ "mcpServers": { "<id>": { ... } } }`。外层 key 是稳定的内部服务器 ID，必须使用 ASCII 字母、数字、`-` 或 `_`（不能包含 `__` 或以 `_` 结尾）；可选的内层 `name` 是界面显示的中文名称。`type: "streamableHttp"` / `"sse"`、`timeout`、`headers`、`oauth` 以及可选插件策略会自动映射；字段说明见 [配置文档](docs/configuration.md#importing-mcpjson-from-the-mcp-servers-page)。
+2. 打开 **插件 → dsh-hjsj-mcp → 设置**。
+3. 把 `mcp.json` 拖到页面，或点击 **导入 JSON** 选择文件。新名称会新增，已有的 UI 管理服务器会按名称覆盖更新；服务器保存到 `~/.dsh/mcp-apps/servers.json` 并立即连接，无需重启。未写 `allowAppToolCalls` 时默认 `'allow'`，可在 **编辑 → 高级** 中关闭；需要 OAuth 时请显式写 `"oauth": true`。
 
-除 `None` 外的每种认证方式都保留请求头编辑器，所以「OAuth 保护 + 静态请求头（如 `X-MCP-APP-ID`）」可以在同一个弹窗里配完。授权服务器与 MCP 端点不同源时，勾选 *Send these headers to the authorization server too*（即 `oauth.forwardHeaders`）。
+要修改已有服务器（包括请求头、OAuth 和高级策略），在对应行菜单里点 **编辑**。
 
 **通过 YAML（本地 `stdio` 服务器或需要高级策略时）：**
 
@@ -116,7 +116,7 @@ dsh plugin --profile desktop add https://github.com/cc4846/dsh-hjsj-mcp/releases
 
 托管 Demo 覆盖 OAuth `client_credentials`、表单/URL/带外（-32042）Elicitation，以及带实时状态与取消的任务调用。
 
-1. **插件 → MCP Servers → Add server**，粘贴 `https://dsh-demo-all-in-one.keita-atticot.workers.dev/mcp`。
+1. 打开 **插件 → dsh-hjsj-mcp → 设置**，通过 **导入 JSON** 添加地址为 `https://dsh-demo-all-in-one.keita-atticot.workers.dev/mcp` 的服务器。
 2. DSH 会探测为 **M2M**；填 client id `demo-client`、secret `demo-secret`。
 3. 在对话里调用这些工具：
 
@@ -157,7 +157,7 @@ CSP 合成、握手缓冲、工具指纹、防塌陷等内部细节见 [docs/how
 
 - **工具出现两次**：不要把同一个 MCP 服务器同时注册到 `@deepseek-ai/dsh-mcp-client` 和 `dsh-hjsj-mcp`。
 - **`${VAR}` 没展开**：`DSH_*`、密钥形状的名字（`KEY`/`PASSWORD`/`SECRET`/`TOKEN`）和 agent socket 默认被拦截，需要写在该服务器的 `allowedVars` 里（仅 YAML）。
-- **App 按钮没反应**：`allowAppToolCalls` 默认 `'deny'`；改成 `'approve'`（需要正在进行的 agent 回合）或 `'allow'`（仅 YAML）。
+- **App 按钮没反应**：手动或 YAML 配置的 `allowAppToolCalls` 默认 `'deny'`，`mcp.json` 导入默认 `'allow'`；可在 **编辑 → 高级 → App 工具调用** 中改为 `'approve'`（需要正在进行的 agent 回合）、`'allow'` 或 `'deny'`。
 - **App 请求打开链接但没打开**：宿主需要声明 `openLinks`（本 fork 已声明）；若标签页被拦，请允许 DSH 弹出窗口。
 - **远端连接被拒**：明文 `http://` 只允许回环（`localhost`、`127.0.0.1`、`::1`），其它一律用 `https://`。
 - **OAuth 登录在 `/register` 或 `.well-known` 上报 404**：插件会跟随服务器 `WWW-Authenticate: Bearer resource_metadata="…"` 的提示；若授权服务器挂在子路径（如 `/hrms` servlet context），把 `https://host/.well-known/*` 反向代理到 `https://host/hrms/.well-known/*`。

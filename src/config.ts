@@ -53,6 +53,8 @@ export function normalizeAppMessagesSetting(value: AppMessagesSetting | boolean 
 
 export interface StdioServerConfig {
   transport: 'stdio'
+  /** Optional human-readable name shown in the UI; the map key remains the stable server ID. */
+  displayName?: string
   command: string
   args?: string[]
   env?: Record<string, string>
@@ -97,6 +99,8 @@ export function resolveOAuthGrantType(options: true | OAuthOptions | undefined):
 
 export interface RemoteServerConfig {
   transport: 'sse' | 'streamable-http'
+  /** Optional human-readable name shown in the UI; the map key remains the stable server ID. */
+  displayName?: string
   url: string
   headers?: Record<string, string>
   toolCallTimeoutMs?: number
@@ -159,6 +163,7 @@ const ReconnectSchema: Schema<ReconnectOptions> = Schema.object({
 
 const StdioSchema: Schema<StdioServerConfig> = Schema.object({
   transport: Schema.const('stdio').default('stdio').description('Transport kind: a locally spawned process speaking MCP over stdio.'),
+  displayName: Schema.string().description('Optional human-readable name shown in the UI. The server map key remains the stable ID used for tools, config storage and OAuth tokens.'),
   command: Schema.string().required().description('Executable to spawn for this MCP server.'),
   args: Schema.array(String).default([]).description('Command-line arguments passed to the spawned process.'),
   env: Schema.dict(Schema.string().role('secret')).default({}).description('Extra environment variables for the spawned process. Supports `${VAR}` expansion; values are treated as secrets and never returned to clients.'),
@@ -195,6 +200,7 @@ const RemoteSchema: Schema<RemoteServerConfig> = Schema.object({
     Schema.const('sse'),
     Schema.const('streamable-http'),
   ]).required().description('Transport kind: a remote MCP server reached over HTTP, either as SSE or streamable HTTP.'),
+  displayName: Schema.string().description('Optional human-readable name shown in the UI. The server map key remains the stable ID used for tools, config storage and OAuth tokens.'),
   url: Schema.string().required().pattern(REMOTE_URL_PATTERN).description('HTTP(S) endpoint of the remote MCP server.'),
   headers: Schema.dict(Schema.string().role('secret')).default({}).description('Extra HTTP headers sent with every request to this server, including the OAuth discovery/registration/token requests on the server\'s own origin (other origins only with `oauth.forwardHeaders`). Supports `${VAR}` expansion; values are treated as secrets and never returned to clients.'),
   toolCallTimeoutMs: Schema.number().min(1).default(30000).role('ms').description('Maximum time to wait for a tool call to this server to complete, in milliseconds.'),

@@ -65,3 +65,10 @@ jobs:
           github_action_config.auto_review: "true"
           github_action_config.auto_describe: "true"
           github_action_config.auto_improve: "true"
+          # 自定义 OpenAI 兼容端点：模型名必须带 openai/ 前缀
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_KEY: ${{ secrets.OPENAI_API_KEY }}
+          config.model: "openai/deepseek-flash"
+          config.fallback_models: '[]'
+          config.custom_model_max_tokens: "32000"
+          OPENAI__API_BASE: "https://slb-v1.api.fan"

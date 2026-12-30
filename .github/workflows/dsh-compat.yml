@@ -1,0 +1,153 @@
+name: DSH Compatibility Patrol
+
+on:
+  schedule:
+    # Weekly, Monday 02:00 UTC (10:00 Asia/Shanghai). Change the cadence if needed.
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Exact @deepseek-ai/dsh version to test (empty = patrol latest + next)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  resolve:
+    name: Resolve DSH versions
+    runs-on: ubuntu-24.04
+    outputs:
+      versions: ${{ steps.resolve.outputs.versions }}
+    steps:
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Resolve DSH versions to patrol
+        id: resolve
+        shell: bash
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "${REQUESTED_VERSION:-}" ]; then
+            versions="$(node -e 'console.log(JS
+          ON.stringify([process.env.REQUESTED_VERSION]))')"
+          else
+            versions="$(node -e '
+              const { execFileSync } = require("node:child_process");
+              const versions = [];
+              for (const tag of ["latest", "next"]) {
+                try {
+                  const version = execFileSync("npm", ["view", "@deepseek-ai/dsh", `dist-tags.${tag}`], { encoding: "utf8" }).trim();
+                  if (version) versions.push(version);
+                } catch (error) {
+                  console.error(`Could not resolve dist-tag ${tag}: ${error.message}`);
+                }
+              }
+              const unique = [...new Set(versions)];
+              if (unique.length === 0) process.exit(1);
+              console.log(JSON.stringify(unique));
+            ')"
+          fi
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
+  patrol:
+    name: Patrol ${{ matrix.version }}
+    needs: resolve
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJson(needs.resolve.outputs.versions) }}
+    env:
+      DSH_TARGET_VERSION: ${{ matrix.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Align devDependencies to target DSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          cordis_range="$(npm view "@deepseek-ai/dsh@${DSH_TARGET_VERSION}" dependencies.@deepseek-ai/cordis)"
+          if [ -z "$cordis_range" ] || [ "$cordis_range" = "undefined" ]; then
+            echo "Could not resolve the Cordis dependency of @deepseek-ai/dsh@${DSH_TARGET_VERSION}" >&2
+            exit 1
+          fi
+          pnpm add --save-dev --save-exact \
+            "@deepseek-ai/dsh-agent@${DSH_TARGET_VERSION}" \
+            "@deepseek-ai/dsh-client-connection@${DSH_TARGET_VERSION}" \
+            "@deepseek-ai/dsh-client-ui-plugin-manager@${DSH_TARGET_VERSION}" \
+            "@deepseek-ai/dsh-client-ui-tool@${DSH_TARGET_VERSION}" \
+            "@deepseek-ai/dsh-llm@${DSH_TARGET_VERSION}" \
+            "@deepseek-ai/dsh-llm-mock-server@${DSH_TARGET_VERSION}" \
+            "@deepseek-ai/dsh-subprocess@${DSH_TARGET_VERSION}" \
+            "@deepseek-ai/dsh-user-approval@${DSH_TARGET_VERSION}"
+          pnpm add --save-dev "@deepseek-ai/cordis@${cordis_range}"
+
+      - name: Type check and unit tests
+        run: pnpm typecheck && pnpm test
+
+      - name: Build and verify artifact
+        run: pnpm test:artifact
+
+      - name: Pack candidate artifact
+        run: |
+          mkdir -p dist
+          pnpm pack --pack-destination dist
+          PACKAGE_TARBALL="./dist/$(node -p "const {name, version} = require('./package.json'); name + '-' + version + '.tgz'")"
+          test -f "$PACKAGE_TARBALL"
+          echo "PACKAGE_TARBALL=$PACKAGE_TARBALL" >> "$GITHUB_ENV"
+
+      - name: Install headless browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Smoke test packed artifact on target DSH
+        env:
+          DSH_SMOKE_VERSION: ${{ matrix.version }}
+        run: |
+          for policy in allow deny approve; do
+            pnpm test:smoke "$PACKAGE_TARBALL" --policy="$policy"
+          done
+
+      - name: Open or update a compatibility issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          title="DSH compatibility patrol failed: ${DSH_TARGET_VERSION}"
+          cat > /tmp/dsh-compat-issue.md <<EOF
+          The scheduled DSH compatibility patrol failed against DSH ${DSH_TARGET_VERSION}.
+
+          - Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          - Ref: ${GITHUB_REF_NAME}
+          - Trigger: ${GITHUB_EVENT_NAME}
+
+          Inspect the run log to see whether dependency resolution, typecheck, unit tests, artifact tests, or the packaged smoke test failed. Fix the plugin (see docs/dsh-compatibility.md and the dsh-upgrade-plugin workflow), then ship the fix in the next plugin release.
+          EOF
+          existing="$(gh issue list --state open --search "\"${title}\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file /tmp/dsh-compat-issue.md
+          else
+            gh issue create --title "$title" --body-file /tmp/dsh-compat-issue.md
+          fi

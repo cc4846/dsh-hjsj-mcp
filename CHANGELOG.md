@@ -6,6 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- **MCP App session tokens now default to a 24-hour TTL instead of 1 hour.** This keeps iframe resources reusable for longer while DSH and the MCP server stay running; the in-memory session store is still cleared on restart/reload and bounded by the existing 1000-session cap.
+
+- **Removed the top-level MCP Servers tab.** The plugin no longer registers a `plugins.tab` entry; connector import, edit, status, OAuth, and removal remain available in the plugin's own details page under **Settings** (`plugins.bundle.config`).
+
+- **Removed the OAuth `externalUrl` warning from the connector edit dialog.** `externalUrl` remains a top-level `mcp-apps` YAML setting in `cordis.patch.yml`; the dialog no longer repeats the loopback sign-in notice.
+
+- **`mcp.json` import updates same-name UI servers, defaults App tool calls to `allow`, and supports Chinese display names and header reveal.** The outer key remains the stable internal server ID (and OAuth/tool/session identity); an inner `name` is stored as `displayName` and shown in the MCP Servers list and dialogs, with an editable **Name** field (the dialog no longer shows the internal ID). Servers without a display name appear as “Unnamed connector”. Imports overwrite existing UI-managed names, report created/updated/skipped counts, and still leave YAML-defined names to the host's rejection. Unspecified `allowAppToolCalls` defaults to `allow` only for JSON imports (manual/YAML defaults stay `deny`); `oauth` is not forced on and retains tokens on a same-origin overwrite when kept. `X-MCP-APP-ID` is returned in clear for saved servers and starts hidden behind a password field with an eye button, while all other header values remain masked. `uuid` fields are ignored.
+
+- **MCP App cards render without their own frame or collapse controls.** The outer card's border, radius, tinted background, plugin-rendered title row (`toolName / Interactive App / 收起`) and local collapse toggle are removed; the iframe content is always shown, while DSH's own process header remains untouched.
+
+- **Compatibility now starts at DSH `0.3.0-rc.1`.** `engines.dsh` and the mirrored `@deepseek-ai/dsh-*` peer ranges are `>=0.3.0-rc.1 <1.0.0-0`; `0.2.x` installations are no longer accepted, while `0.3.x` through `0.9.x` (including prereleases) remain allowed.
+
+- **DSH `0.4.0-rc.1` is now the tested runtime.** The compatibility window was widened so the plugin installs on the `0.4.x` line instead of being refused by the host's compatibility check, and the development dependencies moved to DSH `0.4.0-rc.1` with Cordis `4.3.0`. MCP App message sources now augment `@deepseek-ai/dsh-llm/types` (upgrade guide `v0.4.0-alpha.3/llm-type-map-declarations`), the host-contract tests use the `connection:authentication` associated service key (`v0.4.0-alpha.1/cordis-associate-colon`), and the packaged smoke test now targets and passes on `0.4.0-rc.1`. [`docs/dsh-compatibility.md`](docs/dsh-compatibility.md) records the new baseline.
+
+- **Compatibility is declared for the whole DSH 0.x line.** `engines.dsh` is now `>=0.2.1-rc.5 <1.0.0-0`, and the `@deepseek-ai/dsh-*` peer ranges use the same window, so DSH 0.5/0.9 prereleases are no longer refused at the manifest gate. Code compatibility is still verified against each new DSH release by the compatibility patrol.
+
+- **MCP servers are added through JSON import.** The **+ Add** entry points were removed from the MCP Servers page; the existing connector dialog stays reachable through a server row's **Edit** action for editing headers, OAuth, and advanced policies.
+
+### Added
+
+- **Scheduled DSH compatibility patrol.** `.github/workflows/dsh-compat.yml` runs weekly and on manual dispatch against `@deepseek-ai/dsh` `latest` and `next` (or an exact version input), aligns the DSH/Cordis devDependencies to each target, runs typecheck, unit tests, artifact tests and the three-policy packaged smoke, and opens or updates a GitHub issue on failure. `scripts/smoke-dsh.mjs` accepts `DSH_SMOKE_VERSION` to select the DSH version under test.
+
+- **JSON drag-and-drop import on the MCP Servers page.** Drop an `mcp.json` (`{ "mcpServers": { ... } }`) onto the configuration page or use the new **Import JSON** picker. `type: "streamableHttp"` / `"sse"`, `timeout`, `headers` and optional plugin policies are mapped to the plugin's fields; existing UI-managed names are updated in place (YAML-defined names are rejected by the host), stdio/unsupported entries are reported, and each accepted server is saved through the normal host upsert validation.
+
+### Fixed
+
+- **Request-header eye icon matches the current visibility state.** The password-style value starts hidden behind a crossed-eye icon and switches to an open-eye icon when revealed.
+
+- **MCP App cards stay visible after a turn completes in DSH 0.4.** The completed-turn keeper looked for the pre-0.4 `data-turn-process` disclosure, but DSH 0.4 hides `[data-step-process]` groups and uses `button[aria-controls][aria-expanded]`. The observer now binds to that root, merges `beforematch`/header-button reveals for DSH 0.4 with the legacy path, and still respects a reader's deliberate collapse. Previously the card showed live, vanished when DSH folded the finished turn, and only reappeared after switching away and back.
+
+- **Embedded MCP Apps no longer sit inside DSH's 400px process scroll box.** DSH's chat caps collapsible tool-process bodies at `min(400px, 50vh)` with its own scrollbar. The App already auto-sizes its iframe via `ui/notifications/size-changed`; a targeted `:has([data-mcp-app-tool])` rule now lifts that outer cap only for process bodies containing this plugin's card.
+- **View links open again from the MCP App card.** DSH Desktop's Electron main process handles `http(s)` `window.open` requests with `shell.openExternal` and denies the in-app window, so the renderer gets `null`; opening `about:blank` was ignored and every link looked blocked. The opener now requests the real validated URL and treats the Desktop denial as success. In a normal browser where a popup blocker really refuses the open, the card shows a host-side manual link fallback instead of only the App's error.
+
+- **The packaged smoke test runs against DSH `0.4.0-rc.1` on Windows and non-English shells.** It normalizes `file:` dependency paths, cleans up the DSH/fixture process trees with `taskkill /T /F` and liveness checks, forces the English browser locale, waits for the workspace picker to populate, and dismisses the preview notice that can mount over an open picker. The POSIX clean-shutdown assertion is unchanged.
+
 ## [0.3.25] - 2026-12-14
 
 ### Changed

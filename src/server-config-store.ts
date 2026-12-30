@@ -9,6 +9,7 @@ import {
   type ReconnectOptions,
   type RemoteServerConfig,
 } from './config'
+import { MAX_SERVER_DISPLAY_NAME_LENGTH } from './constants'
 
 export { FORBIDDEN_SERVER_NAMES, SERVER_NAME_REGEX }
 
@@ -26,6 +27,7 @@ export interface MaskedOAuthConfig {
 
 export interface MaskedUiServerConfig {
   name: string
+  displayName?: string
   transport: 'sse' | 'streamable-http'
   url: string
   headers: Record<string, string>
@@ -137,6 +139,7 @@ export function sanitizeUiServerConfig(raw: unknown): RemoteServerConfig | null 
 
   const headers = sanitizeHeaders(obj.headers)
   const oauth = sanitizeOAuth(obj.oauth)
+  const displayName = typeof obj.displayName === 'string' ? obj.displayName.trim() : ''
   const toolCallTimeoutMs = typeof obj.toolCallTimeoutMs === 'number' && Number.isFinite(obj.toolCallTimeoutMs) && obj.toolCallTimeoutMs >= 1
     ? Math.floor(obj.toolCallTimeoutMs)
     : undefined
@@ -154,6 +157,7 @@ export function sanitizeUiServerConfig(raw: unknown): RemoteServerConfig | null 
 
   return {
     transport: obj.transport,
+    ...(displayName ? { displayName: displayName.slice(0, MAX_SERVER_DISPLAY_NAME_LENGTH) } : {}),
     url: obj.url.trim(),
     ...(headers ? { headers } : {}),
     ...(oauth !== undefined ? { oauth } : {}),
@@ -176,8 +180,12 @@ export function maskUiServerConfig(name: string, config: RemoteServerConfig): Ma
   if (config.headers) {
     for (const key of Object.keys(config.headers)) {
       if (FORBIDDEN_SERVER_NAMES.has(key)) continue
-      headers[key] = ''
-      secretKeys.push(key)
+      if (key.toLowerCase() === 'x-mcp-app-id') {
+        headers[key] = config.headers[key]!
+      } else {
+        headers[key] = ''
+        secretKeys.push(key)
+      }
     }
   }
 
@@ -196,6 +204,7 @@ export function maskUiServerConfig(name: string, config: RemoteServerConfig): Ma
 
   return {
     name,
+    ...(config.displayName ? { displayName: config.displayName } : {}),
     transport: config.transport,
     url: config.url,
     headers,

@@ -1,6 +1,7 @@
 import { MAX_APP_MESSAGE_BLOCKS, MAX_APP_MESSAGE_TEXT_CHARS } from './constants'
+import type {} from '@deepseek-ai/dsh-llm/types'
 
-declare module '@deepseek-ai/dsh-llm/message' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** Message submitted by a rendered MCP App via ui/message (form submission). */
     'mcp-apps': { kind: 'mcp-apps'; server: string; tool: string }

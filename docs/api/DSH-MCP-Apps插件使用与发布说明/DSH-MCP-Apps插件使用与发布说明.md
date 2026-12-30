@@ -38,7 +38,7 @@ HCM 人员/薪酬等只读查询的交互式展示 | 是 | 列表卡片 + 服务
 
 ### 2. 配置 HCM MCP 连接器
 
-推荐走界面：**Plugins → MCP Servers → Add server**，粘贴 MCP 端点 URL，宿主自动探测传输方式与鉴权模式（`None` / `Header` / `OAuth` / `M2M`），保存到 `~/.dsh/mcp-apps/servers.json` 并立即连接，无需重启。
+推荐走界面：**插件 → dsh-hjsj-mcp → 设置 → 导入 JSON**，导入 MCP 连接器配置。宿主校验后保存到 `~/.dsh/mcp-apps/servers.json` 并立即连接，无需重启。
 
 HCM 服务端（`hcm-mcp`）在本机联调时的完整连接器配置示例：
 
@@ -94,7 +94,7 @@ HCM 服务端的三个关键约束：
 1. 服务端结果是否带 `_meta["com.hjsj.hcm/mcp-apps"].viewBindings`（含 `resourceId`、`actionId`、`queryRef`）。缺了它 App 拿不到翻页凭据。
 2. 宿主是否把 `_meta` 透传给了视图。0.3.21 之前宿主只转发 `content` 与 `structuredContent`，App 的 `pageBindings` 为空，点击会被静默忽略。
 3. 连接器 `allowAppToolCalls` 是否为 `allow`/`approve`。
-4. 会话令牌是否过期。宿主会话令牌只存在内存中且有效期 1 小时，重启宿主或从历史恢复的旧卡片会得到 `invalid or expired session token`，需要重新执行工具。
+4. 会话令牌是否过期。宿主会话令牌只存在内存中且默认有效期 24 小时，重启宿主或从历史恢复的旧卡片会得到 `invalid or expired session token`，需要重新执行工具。
 
 ### 4. 版本递增与发布
 

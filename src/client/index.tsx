@@ -6,7 +6,7 @@ import { McpAppToolView, type UiToolInfo } from './McpAppToolView'
 import { ConnectorsPage } from './ConnectorsPage'
 import { ElicitationOverlay } from './ElicitationOverlay'
 import { PLUGIN_PACKAGE_NAME } from '../constants'
-import { connectHostLocale, translate } from './i18n'
+import { connectHostLocale } from './i18n'
 
 export const inject = ['connection', 'slots', 'locale']
 
@@ -152,15 +152,6 @@ export function apply(ctx: ClientContext) {
       ))
     })
   }, 'mcp-apps: plugins.bundle.config')
-
-  // Top-level MCP Servers management tab (`plugins.tab`).
-  ctx.effect(() => {
-    return ctx.slots.inject('plugins.tab', () => {
-      return ctx.slots.register({ name: 'plugins.tab', id: 'mcp-apps-servers', label: translate('app.tab'), order: 50 }, () => (
-        <ConnectorsPage connection={connection} on={ctx.on} showPluginAttribution />
-      ))
-    })
-  }, 'mcp-apps: plugins.tab')
 
   // Host-wide elicitation prompt. `shell.overlay` is declared by DSH's shell,
   // not by a package this plugin depends on, so `slots.inject` simply never

@@ -60,7 +60,7 @@ describe('client plugin discovery and tool view registration', () => {
     vi.restoreAllMocks()
   })
 
-  it('registers plugins.bundle.config and plugins.tab MCP Servers entries', async () => {
+  it('registers the plugin-details MCP entry and no top-level MCP Servers tab', async () => {
     const call = vi.fn(async () => ({ ok: true as const, value: [] }))
     const fixture = makeContext(call)
     const dispose = apply(fixture.context as never)
@@ -69,8 +69,8 @@ describe('client plugin discovery and tool view registration', () => {
       expect.objectContaining({ name: 'plugins.bundle.config', key: PLUGIN_PACKAGE_NAME }),
       expect.any(Function),
     )
-    expect(fixture.register).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'plugins.tab', id: 'mcp-apps-servers', label: 'MCP Servers', order: 50 }),
+    expect(fixture.register).not.toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'plugins.tab' }),
       expect.any(Function),
     )
     expect(fixture.register).not.toHaveBeenCalledWith(
@@ -89,10 +89,10 @@ describe('client plugin discovery and tool view registration', () => {
     await vi.advanceTimersByTimeAsync(15_000)
 
     expect(call).toHaveBeenCalledTimes(4)
-    // +3 for the always-on, synchronous registrations made during `apply()`
-    // (`plugins.bundle.config`, `plugins.tab`, and `shell.overlay`)
+    // +2 for the always-on, synchronous registrations made during `apply()`
+    // (`plugins.bundle.config` and `shell.overlay`)
     // alongside the discovered tool view.
-    expect(fixture.register).toHaveBeenCalledTimes(4)
+    expect(fixture.register).toHaveBeenCalledTimes(3)
     dispose()
   })
 
@@ -103,19 +103,18 @@ describe('client plugin discovery and tool view registration', () => {
       .mockResolvedValueOnce({ ok: true, value: [] })
     const fixture = makeContext(call)
     const dispose = apply(fixture.context as never)
-    // Baseline 3 is the always-on, synchronous registrations made during
-    // `apply()` (`plugins.bundle.config`, `plugins.tab`, and `shell.overlay`);
-    // the tool view adds the 4th.
-    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(4))
+    // Baseline 2 is the always-on, synchronous registrations made during
+    // `apply()` (`plugins.bundle.config` and `shell.overlay`); the tool view adds the 3rd.
+    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(3))
 
     fixture.reconnect()
-    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(5))
+    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(4))
 
     expect(fixture.components.get('analytics_render_chart')).toBeDefined()
 
     fixture.reconnect()
     await vi.waitFor(() => expect(fixture.components.has('analytics_render_chart')).toBe(false))
-    expect(fixture.register).toHaveBeenCalledTimes(5)
+    expect(fixture.register).toHaveBeenCalledTimes(4)
     dispose()
   })
 
@@ -132,8 +131,8 @@ describe('client plugin discovery and tool view registration', () => {
     expect(call).toHaveBeenCalledTimes(1)
 
     resolveFirst({ ok: true, value: [] })
-    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(3))
-    // Baseline 3 is the always-on registrations made during `apply()`; no
+    await vi.waitFor(() => expect(fixture.register).toHaveBeenCalledTimes(2))
+    // Baseline 2 is the always-on registrations made during `apply()`; no
     // tool view was registered here since the resolved list was empty.
     expect(call).toHaveBeenCalledTimes(2)
     dispose()
@@ -155,9 +154,9 @@ describe('client plugin discovery and tool view registration', () => {
 
     expect(call).toHaveBeenCalledTimes(1)
     // The only register() calls are the always-on, synchronous registrations
-    // made during `apply()` (`plugins.bundle.config`, `plugins.tab`, and
-    // `shell.overlay`); the late-settling tool discovery must not add another.
-    expect(fixture.register).toHaveBeenCalledTimes(3)
+    // made during `apply()` (`plugins.bundle.config` and `shell.overlay`);
+    // the late-settling tool discovery must not add another.
+    expect(fixture.register).toHaveBeenCalledTimes(2)
     expect(fixture.components.has('analytics_render_chart')).toBe(false)
   })
 
@@ -210,16 +209,10 @@ describe('client plugin discovery and tool view registration', () => {
       server: tool.serverName,
       sessionToken: 'session-1',
     }, expect.any(AbortSignal))
-    expect(container.textContent).toContain('Interactive App')
-    expect(container.textContent).toContain('Collapse')
-    await act(async () => {
-      container.querySelector('[title="Click to expand or collapse MCP App"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    expect(container.textContent).toContain('Expand')
-    expect(container.querySelector('iframe')?.parentElement?.style.visibility).toBe('hidden')
-    await act(async () => {
-      container.querySelector('[title="Click to expand or collapse MCP App"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
+    expect(container.textContent).not.toContain('Interactive App')
+    expect(container.textContent).not.toContain('Collapse')
+    expect(container.textContent).not.toContain('Expand')
+    expect(container.querySelector('[title="Click to expand or collapse MCP App"]')).toBeNull()
     expect(container.querySelector('iframe')?.parentElement?.style.visibility).toBe('visible')
 
     const iframe = container.querySelector('iframe')!
@@ -353,6 +346,94 @@ describe('client plugin discovery and tool view registration', () => {
     })
     expect(toggleClicks).toBe(clicksAfterUserFold)
     expect(member.hasAttribute('hidden')).toBe(true)
+
+    await act(async () => root.unmount())
+    dispose()
+  })
+
+  it('re-opens a DSH 0.4 step-process group through beforematch when it folds after completion', async () => {
+    const tool = makeTool()
+    const html = '<!doctype html><html><body>app</body></html>'
+    const call = vi.fn(async (_channel: string, endpoint: string) => endpoint === 'resources/read'
+      ? { ok: true as const, value: { uri: tool.resourceUri, html } }
+      : { ok: true as const, value: [tool] })
+    const fixture = makeContext(call)
+    const dispose = apply(fixture.context as never)
+    await vi.waitFor(() => expect(fixture.components.get(tool.publicName)).toBeDefined())
+
+    const hostProps = {
+      callId: 'call-2',
+      toolName: tool.publicName,
+      block: {
+        kind: 'result',
+        callId: 'call-2',
+        call: { name: tool.publicName, argsRaw: '{}' },
+        isError: false,
+        content: [{ type: 'text', text: 'chart ready' }],
+        meta: {
+          mcpApp: {
+            serverName: tool.serverName,
+            rawToolName: tool.rawName,
+            resourceUri: tool.resourceUri,
+            sessionToken: 'session-1',
+            result: { content: [{ type: 'text', text: 'chart ready' }] },
+          },
+        },
+      },
+      openFile: vi.fn(),
+      loadImage: vi.fn(),
+    }
+
+    const turn = document.createElement('div')
+    turn.setAttribute('data-step-process', '')
+    turn.setAttribute('data-chat-group-key', 'group-2')
+    const header = document.createElement('div')
+    const toggle = document.createElement('button')
+    toggle.setAttribute('aria-controls', 'body-2')
+    toggle.setAttribute('aria-expanded', 'true')
+    header.appendChild(toggle)
+    const body = document.createElement('div')
+    body.setAttribute('id', 'body-2')
+    body.setAttribute('data-step-process-body', '')
+    const content = document.createElement('div')
+    content.setAttribute('data-step-process-content', '')
+    const container = document.createElement('div')
+    content.appendChild(container)
+    body.appendChild(content)
+    turn.append(header, body)
+    document.body.appendChild(turn)
+
+    const view = fixture.components.get(tool.publicName)!
+    const root: Root = createRoot(container)
+    vi.stubGlobal('__PKG_VERSION__', 'test')
+    let beforeMatches = 0
+    turn.addEventListener('beforematch', () => {
+      beforeMatches += 1
+      turn.removeAttribute('hidden')
+      body.removeAttribute('hidden')
+      toggle.setAttribute('aria-expanded', 'true')
+    })
+    await act(async () => {
+      root.render(React.createElement(view, hostProps))
+    })
+    await vi.waitFor(() => expect(container.querySelector('iframe')).not.toBeNull())
+
+    dispose()
+    vi.useFakeTimers()
+    // The host completes the turn after the plugin's initial reveal timers
+    // have elapsed: DSH 0.4 hides the process group with `hidden=until-found`.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_600)
+      toggle.setAttribute('aria-expanded', 'false')
+      body.setAttribute('hidden', 'until-found')
+      turn.setAttribute('hidden', 'until-found')
+      await vi.advanceTimersByTimeAsync(50)
+    })
+
+    expect(beforeMatches).toBeGreaterThan(0)
+    expect(turn.hasAttribute('hidden')).toBe(false)
+    expect(body.hasAttribute('hidden')).toBe(false)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
 
     await act(async () => root.unmount())
     dispose()

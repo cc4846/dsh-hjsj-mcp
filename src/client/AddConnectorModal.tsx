@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { ClientConnectionRpc } from './McpAppToolView'
 import { useSurfaceColors } from './surface'
 import { useTranslate } from './i18n'
+import { MAX_SERVER_DISPLAY_NAME_LENGTH } from '../constants'
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -48,6 +49,7 @@ export interface MaskedOAuthConfig {
 
 export interface MaskedUiServerConfig {
   name: string
+  displayName?: string
   transport: 'sse' | 'streamable-http'
   url: string
   headers: Record<string, string>
@@ -140,6 +142,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
 
   const [step, setStep] = useState<'url' | 'configure'>(isEdit ? 'configure' : 'url')
   const [nameInput, setNameInput] = useState(initialConfig?.name ?? '')
+  const [displayNameInput, setDisplayNameInput] = useState(initialConfig?.displayName ?? '')
   const [urlInput, setUrlInput] = useState(initialConfig?.url ?? '')
   const [transport, setTransport] = useState<'streamable-http' | 'sse'>(initialConfig?.transport ?? 'streamable-http')
   const [authMode, setAuthMode] = useState<AuthMode>(() => initialAuthMode(initialConfig))
@@ -164,6 +167,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
     return entries.length > 0 ? entries : [{ id: 1, key: 'Authorization', value: '', isMaskedSecret: false }]
   })
   const [nextHeaderId, setNextHeaderId] = useState(() => (initialConfig ? Object.keys(initialConfig.headers ?? {}).length + 2 : 2))
+  const [revealedHeaderIds, setRevealedHeaderIds] = useState<Set<number>>(() => new Set())
 
   // OAuth static / M2M state
   const [clientId, setClientId] = useState(() =>
@@ -347,6 +351,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
     try {
       const res = await connection.rpc.call('/api', 'mcp-apps/servers/upsert', {
         name: effectiveSlug,
+        displayName: displayNameInput.trim(),
         transport: activeTransport,
         url: trimmedUrl,
         headers: headers ?? {},
@@ -434,8 +439,6 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
     setHeaderEntries(prev => prev.filter(item => item.id !== id))
   }
 
-  const showExternalUrlNotice = (authMode === 'oauth-dcr' || authMode === 'oauth-static') && !hasExternalUrl
-
   return (
     <div
       style={BACKDROP_STYLE}
@@ -451,7 +454,7 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
         <style>{MODAL_STYLE_CSS}</style>
         <div style={HEADER_STYLE}>
           <h2 id="dsh-mcp-connector-modal-title" style={TITLE_STYLE}>
-            {isEdit ? t('addConnector.edit', { name: initialConfig?.name ?? '' }) : t('addConnector.add')}
+            {isEdit ? t('addConnector.edit', { name: initialConfig?.displayName || t('connectors.unnamed') }) : t('addConnector.add')}
           </h2>
           <button
             type="button"
@@ -535,17 +538,35 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
               <div style={INFO_BOX_STYLE} role="status">{probeError}</div>
             ) : null}
 
-            <div style={FIELD_STYLE}>
-              <label htmlFor="dsh-mcp-connector-name-edit" style={LABEL_STYLE}>{t('addConnector.name')}</label>
-              <input
-                id="dsh-mcp-connector-name-edit"
-                type="text"
-                value={isEdit ? (initialConfig?.name ?? '') : nameInput}
-                onChange={e => setNameInput(e.target.value)}
-                disabled={isEdit || busy}
-                style={{ ...INPUT_STYLE, opacity: isEdit ? 0.65 : 1 }}
-              />
-            </div>
+            {isEdit ? (
+              <div style={FIELD_STYLE}>
+                <label htmlFor="dsh-mcp-connector-name-edit" style={LABEL_STYLE}>{t('addConnector.name')}</label>
+                <input
+                  id="dsh-mcp-connector-name-edit"
+                  type="text"
+                  value={displayNameInput}
+                  onChange={e => setDisplayNameInput(e.target.value)}
+                  placeholder={t('addConnector.displayNamePlaceholder')}
+                  maxLength={MAX_SERVER_DISPLAY_NAME_LENGTH}
+                  disabled={busy}
+                  className="mcpModalControl"
+                  style={INPUT_STYLE}
+                />
+                <div style={HINT_STYLE}>{t('addConnector.displayNameHint')}</div>
+              </div>
+            ) : (
+              <div style={FIELD_STYLE}>
+                <label htmlFor="dsh-mcp-connector-name-edit" style={LABEL_STYLE}>{t('addConnector.name')}</label>
+                <input
+                  id="dsh-mcp-connector-name-edit"
+                  type="text"
+                  value={nameInput}
+                  onChange={e => setNameInput(e.target.value)}
+                  disabled={busy}
+                  style={INPUT_STYLE}
+                />
+              </div>
+            )}
 
             <div style={FIELD_STYLE}>
               <label htmlFor="dsh-mcp-connector-url-edit" style={LABEL_STYLE}>{t('addConnector.url')}</label>
@@ -583,12 +604,6 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
               </select>
             </div>
 
-            {showExternalUrlNotice ? (
-              <div style={WARNING_BOX_STYLE} role="note" data-mcp-apps-external-url-hint>
-                {t('addConnector.externalUrlNotice')}
-              </div>
-            ) : null}
-
             {authMode !== 'none' ? (
               <div style={FIELD_STYLE} data-mcp-apps-header-editor>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -599,7 +614,9 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                     {t('addConnector.headers.add')}
                   </button>
                 </div>
-                {headerEntries.map(entry => (
+                {headerEntries.map(entry => {
+                  const revealed = revealedHeaderIds.has(entry.id)
+                  return (
                   <div key={entry.id} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <input
                       type="text"
@@ -611,10 +628,10 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       placeholder={t('addConnector.headers.namePlaceholder')}
                       aria-label={t('addConnector.headers.name')}
                       disabled={busy}
-                      style={{ ...INPUT_STYLE, flex: '1 1 38%' }}
+                      style={{ ...INPUT_STYLE, flex: '1 1 32%' }}
                     />
                     <input
-                      type="password"
+                      type={revealed ? 'text' : 'password'}
                       value={entry.value}
                       onChange={e => {
                         const val = e.target.value
@@ -623,8 +640,38 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       placeholder={entry.isMaskedSecret && !originChanged ? t('addConnector.headers.masked') : t('addConnector.headers.valuePlaceholder')}
                       aria-label={t('addConnector.headers.value')}
                       disabled={busy}
-                      style={{ ...INPUT_STYLE, flex: '1 1 56%' }}
+                      style={{ ...INPUT_STYLE, flex: '1 1 44%' }}
                     />
+                    <button
+                      type="button"
+                      onClick={() => setRevealedHeaderIds(prev => {
+                        const next = new Set(prev)
+                        if (next.has(entry.id)) next.delete(entry.id)
+                        else next.add(entry.id)
+                        return next
+                      })}
+                      disabled={busy}
+                      aria-label={t(revealed ? 'addConnector.headers.hideValue' : 'addConnector.headers.showValue', { name: entry.key || String(entry.id) })}
+                      aria-pressed={revealed}
+                      title={t(revealed ? 'addConnector.headers.hideValue' : 'addConnector.headers.showValue', { name: entry.key || String(entry.id) })}
+                      style={ICON_BTN_STYLE}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        {revealed ? (
+                          <>
+                            <path d="M2 12c1-3 5-7 10-7s9 4 10 7c-1 3-5 7-10 7s-9-4-10-7Z" />
+                            <circle cx="12" cy="12" r="3" />
+                          </>
+                        ) : (
+                          <>
+                            <path d="M3 3l18 18" />
+                            <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
+                            <path d="M9.9 5.2A10.4 10.4 0 0 1 12 5c5 0 9 4 10 7a11.7 11.7 0 0 1-3.2 4.3" />
+                            <path d="M6.2 6.2A11.8 11.8 0 0 0 2 12c1 3 5 7 10 7 1.5 0 2.9-.3 4.1-.8" />
+                          </>
+                        )}
+                      </svg>
+                    </button>
                     {headerEntries.length > 1 ? (
                       <button
                         type="button"
@@ -637,7 +684,8 @@ export function AddConnectorModal({ connection, mode, initialConfig, onClose, on
                       </button>
                     ) : null}
                   </div>
-                ))}
+                  )
+                })}
               </div>
             ) : null}
 
@@ -953,16 +1001,6 @@ const SELECT_STYLE: React.CSSProperties = {
 const HINT_STYLE: React.CSSProperties = {
   fontSize: 11,
   color: 'var(--dsw-alias-label-tertiary, #6b7280)',
-}
-
-const WARNING_BOX_STYLE: React.CSSProperties = {
-  fontSize: 12,
-  lineHeight: 1.45,
-  padding: '8px 10px',
-  borderRadius: 'var(--dsw-radius-sm, 8px)',
-  background: 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #b54708) 10%, transparent)',
-  border: '1px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary, #b54708) 25%, transparent)',
-  color: 'var(--dsw-alias-label-primary, inherit)',
 }
 
 const INFO_BOX_STYLE: React.CSSProperties = {

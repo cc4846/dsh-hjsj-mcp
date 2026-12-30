@@ -14,6 +14,7 @@ import { chromium } from '@playwright/test'
 
 const repo = path.resolve(import.meta.dirname, '..')
 const { name: packageName } = JSON.parse(await readFile(path.join(repo, 'package.json'), 'utf8'))
+const DSH_VERSION = process.env.DSH_SMOKE_VERSION || '0.4.0-rc.1'
 const tarball = process.argv[2] && path.resolve(process.argv[2])
 if (!tarball) {
   console.error('Usage: node scripts/smoke-dsh.mjs <packed-plugin.tgz> [--policy=allow|deny|approve]')
@@ -82,7 +83,7 @@ async function appendPluginConfig(defaultTimeoutMs = 30_000) {
 }
 function startDsh(port) {
   const output = createWriteStream(dshLogs, { flags: 'a' })
-  dsh = spawn('pnpm', ['dlx', '@deepseek-ai/dsh@0.2.1-rc.5', 'web', '--no-open', '--port', String(port)], {
+  dsh = spawn('pnpm', ['dlx', `@deepseek-ai/dsh@${DSH_VERSION}`, 'web', '--no-open', '--port', String(port)], {
     cwd: work,
     env: {
       ...process.env,
@@ -124,15 +125,58 @@ async function readEvents() {
  */
 async function dismissTestingNotice(targetPage, timeoutMs = 5_000) {
   const end = Date.now() + timeoutMs
+  let dismissed = false
   while (Date.now() < end) {
     const continueButton = targetPage.getByRole('button', { name: 'Continue' })
     if (await continueButton.count()) {
-      await continueButton.click().catch(() => {})
-      await continueButton.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      return true
+      await continueButton.first().click().catch(() => {})
+      await continueButton.first().waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      dismissed = true
+      continue
     }
     await delay(100)
   }
+  return dismissed
+}
+/**
+ * Choose a workspace from the composer's workspace picker. The preview notice
+ * can mount after the client connects and cover an already-open picker, so keep
+ * dismissing `Continue` dialogs and reopen the picker until the option is
+ * clicked or the workspace is already selected.
+ */
+async function chooseWorkspace(targetPage, name, timeoutMs = 90_000) {
+  const end = Date.now() + timeoutMs
+  const button = targetPage.getByRole('button', { name: 'Choose workspace' })
+  const option = targetPage.getByRole('menuitem', { name })
+  let lastError
+  while (Date.now() < end) {
+    const continueButton = targetPage.getByRole('button', { name: 'Continue' })
+    if (await continueButton.count()) {
+      await continueButton.first().click().catch(() => {})
+      await continueButton.first().waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      continue
+    }
+    if (await option.count() && await option.first().isVisible()) {
+      try {
+        await option.first().click({ timeout: 5_000 })
+        return true
+      } catch (error) { lastError = error }
+    }
+    if (await button.count()) {
+      await button.first().click({ timeout: 2_000 }).catch(error => { lastError = error })
+      try {
+        await option.first().waitFor({ state: 'visible', timeout: 2_000 })
+        await option.first().click({ timeout: 5_000 })
+        return true
+      } catch (error) { lastError = error }
+      await delay(200)
+      continue
+    }
+    const bodyText = await targetPage.locator('body').innerText().catch(() => '')
+    if (bodyText.includes(name) && !bodyText.includes('Choose a workspace to start')) return true
+    await delay(250)
+  }
+  if (lastError) log(`workspace selection did not complete: ${lastError}`)
   return false
 }
 function observePage(targetPage) {
@@ -173,6 +217,9 @@ async function cleanup() {
 }
 async function stopFixture(pid) {
   const ownedProcess = () => {
+    if (process.platform === 'win32') {
+      try { process.kill(pid, 0); return true } catch { return false }
+    }
     const result = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' })
     return result.status === 0 && result.stdout.includes(fixturePath)
   }
@@ -186,6 +233,10 @@ async function stopFixture(pid) {
   if (ownedProcess()) throw new Error(`Fixture process ${pid} remained alive after cleanup`)
 }
 function killDshTree(signal) {
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/PID', String(dsh.pid), '/T', '/F'], { stdio: 'ignore' })
+    return
+  }
   // `dsh` was spawned detached (its own process group leader): signaling the
   // negative PID reaches the whole tree — pnpm dlx, the actual dsh process
   // it spawns, and the stdio MCP fixture dsh spawns in turn — regardless of
@@ -208,6 +259,11 @@ async function stopDsh() {
     if (pid === undefined || events.some(event => event.type === 'shutdown' && event.pid === pid)) {
       if (pid !== undefined) await stopFixture(pid)
       return
+    }
+    if (process.platform === 'win32' && pid !== undefined) {
+      // taskkill /T /F ends DSH and its stdio fixture together, so the fixture
+      // cannot write its shutdown event; confirm the fixture is gone instead.
+      try { process.kill(pid, 0) } catch { return }
     }
     await delay(100)
   }
@@ -233,10 +289,10 @@ try {
   })
 
   const installEnv = { ...process.env, DSH_HOME: dshHome }
-  run('pnpm', ['dlx', '@deepseek-ai/dsh@0.2.1-rc.5', 'plugin', '--profile', 'web', 'add', tarball], { env: installEnv })
-  run('pnpm', ['dlx', '@deepseek-ai/dsh@0.2.1-rc.5', 'plugin', '--profile', 'web', 'add', seedPluginDirectory], { env: installEnv })
+  run('pnpm', ['dlx', `@deepseek-ai/dsh@${DSH_VERSION}`, 'plugin', '--profile', 'web', 'add', tarball], { env: installEnv })
+  run('pnpm', ['dlx', `@deepseek-ai/dsh@${DSH_VERSION}`, 'plugin', '--profile', 'web', 'add', seedPluginDirectory], { env: installEnv })
   await appendPluginConfig()
-  const configDump = spawnSync('pnpm', ['dlx', '@deepseek-ai/dsh@0.2.1-rc.5', '--profile', 'web', '--dump-config'], {
+  const configDump = spawnSync('pnpm', ['dlx', `@deepseek-ai/dsh@${DSH_VERSION}`, '--profile', 'web', '--dump-config'], {
     cwd: work, env: installEnv, encoding: 'utf8',
   })
   if (configDump.status !== 0) throw new Error(`DSH --dump-config failed: ${configDump.stderr}`)
@@ -249,7 +305,10 @@ try {
   log('verified session-title-llm disabled in DSH-composed profile config')
 
   const profilePackage = JSON.parse(await readFile(path.join(profile, 'package.json'), 'utf8'))
-  if (profilePackage.dependencies?.[packageName] !== `file:${tarball}`) {
+  const normalizeFileDependency = value => typeof value === 'string'
+    ? value.replace(/^file:/, '').replaceAll('\\', '/').toLowerCase()
+    : value
+  if (normalizeFileDependency(profilePackage.dependencies?.[packageName]) !== normalizeFileDependency(`file:${tarball}`)) {
     throw new Error(`Profile did not record the packed artifact dependency: ${profilePackage.dependencies?.[packageName]}`)
   }
   const require = createRequire(path.join(profile, 'package.json'))
@@ -280,18 +339,12 @@ try {
   const browserOptions = { headless: true }
   if (!existsSync(chromium.executablePath()) && existsSync(systemChrome)) browserOptions.executablePath = systemChrome
   browser = await chromium.launch(browserOptions)
-  page = await browser.newPage()
+  page = await browser.newPage({ locale: 'en-US' })
   observePage(page)
   await page.goto(authenticatedUrl, { waitUntil: 'domcontentloaded' })
   await dismissTestingNotice(page)
-  const workspaceButton = page.getByRole('button', { name: 'Choose workspace' })
-  if (await workspaceButton.count()) {
-    await dismissTestingNotice(page, 1_000)
-    await workspaceButton.click()
-    const workspaceOption = page.getByRole('menuitem', { name: 'MCP Apps Smoke Workspace' })
-    await workspaceOption.waitFor({ timeout: 10_000 })
-    await workspaceOption.click()
-  }
+  if (!(await chooseWorkspace(page, 'MCP Apps Smoke Workspace'))) throw new Error('Could not select the smoke workspace')
+  await dismissTestingNotice(page, 1_500)
   const uiTools = async () => page.evaluate(async () => {
     const response = await fetch('/api/mcp-apps/tools/list-ui', {
       method: 'POST',
@@ -430,7 +483,10 @@ try {
   const previousReady = (await readEvents()).filter(event => event.type === 'ready')
   await page.close()
   await stopDsh()
-  if (!(await readEvents()).some(event => event.type === 'shutdown' && event.pid === previousReady.at(-1)?.pid)) {
+  // On Windows the forceful taskkill ends DSH and the fixture together, so
+  // there is no graceful shutdown event; stopDsh already confirmed the
+  // fixture process is gone.
+  if (process.platform !== 'win32' && !(await readEvents()).some(event => event.type === 'shutdown' && event.pid === previousReady.at(-1)?.pid)) {
     throw new Error('Fixture did not shut down cleanly before profile reload')
   }
   dsh = undefined
@@ -441,16 +497,12 @@ try {
     try { const response = await fetch(authenticatedUrl, { redirect: 'manual' }); return response.status === 303 || response.ok }
     catch { return false }
   }, 'restarted DSH web server readiness', 60_000)
-  page = await browser.newPage()
+  page = await browser.newPage({ locale: 'en-US' })
   observePage(page)
   await page.goto(authenticatedUrl, { waitUntil: 'domcontentloaded' })
   await dismissTestingNotice(page)
-  const restartWorkspace = page.getByRole('button', { name: 'Choose workspace' })
-  if (await restartWorkspace.count()) {
-    await dismissTestingNotice(page, 1_000)
-    await restartWorkspace.click()
-    await page.getByRole('menuitem', { name: 'MCP Apps Smoke Workspace' }).click()
-  }
+  if (!(await chooseWorkspace(page, 'MCP Apps Smoke Workspace'))) throw new Error('Could not select the smoke workspace after restart')
+  await dismissTestingNotice(page, 1_500)
   let restartedUiTools = []
   await waitFor(async () => {
     restartedUiTools = await uiTools()
@@ -482,7 +534,7 @@ try {
 
   console.log(JSON.stringify({
     result: 'passed',
-    dshVersion: '0.2.1-rc.5',
+    dshVersion: DSH_VERSION,
     policy,
     installedPackagePath,
     fixtureEvents: await readEvents(),
