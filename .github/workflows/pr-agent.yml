@@ -2,7 +2,7 @@ name: PR-Agent
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review]
+    types: [opened, reopened, ready_for_review,synchronize]
   issue_comment:
     types: [created]
 
@@ -71,4 +71,4 @@ jobs:
           config.model: "openai/deepseek-flash"
           config.fallback_models: '[]'
           config.custom_model_max_tokens: "32000"
-          OPENAI__API_BASE: "https://slb-v1.api.fan"
+          OPENAI__API_BASE: "https://slb-v1.api.fan/v1"
