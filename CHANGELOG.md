@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.26] - 2026-12-30
+
 ### Changed
 
 - **MCP App session tokens now default to a 24-hour TTL instead of 1 hour.** This keeps iframe resources reusable for longer while DSH and the MCP server stay running; the in-memory session store is still cleared on restart/reload and bounded by the existing 1000-session cap.
