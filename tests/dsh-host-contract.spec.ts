@@ -109,8 +109,8 @@ describe('DSH host contracts', () => {
         return () => {}
       }),
     }
-    // 0.3.0 contract: Connection authenticates through the
-    // `connection.authentication` Cordis service instead of a constructor
+    // Connection authenticates through the associated
+    // `connection:authentication` Cordis service instead of a constructor
     // argument, so the test provides one and passes only the trusted hosts.
     const authentication = {
       authenticate: () => ({ rejection: 401 as const }),
@@ -121,12 +121,12 @@ describe('DSH host contracts', () => {
       apply(ctx: Context) {
         ctx.provide('tools', tools)
         ctx.provide('webServer', webServer)
-        ctx.provide('connection.authentication', authentication as any)
+        ctx.provide('connection:authentication', authentication as any)
       },
     }
     const connectionProvider = {
       name: 'connection-contract-provider',
-      inject: ['connection.authentication'],
+      inject: ['connection:authentication'],
       apply(ctx: Context) {
         connection = new HostConnectionService(ctx, [])
       },
@@ -188,8 +188,8 @@ describe('DSH host contracts', () => {
         return () => {}
       }),
     }
-    // 0.3.0 contract: Connection authenticates through the
-    // `connection.authentication` Cordis service instead of a constructor
+    // Connection authenticates through the associated
+    // `connection:authentication` Cordis service instead of a constructor
     // argument, so the test provides one and passes only the trusted hosts.
     const authentication = {
       authenticate: () => ({ rejection: 401 as const }),
@@ -203,12 +203,12 @@ describe('DSH host contracts', () => {
       name: 'headless-base-providers',
       apply(ctx: Context) {
         ctx.provide('tools', tools)
-        ctx.provide('connection.authentication', authentication as any)
+        ctx.provide('connection:authentication', authentication as any)
       },
     }
     const connectionProvider = {
       name: 'headless-connection-provider',
-      inject: ['connection.authentication'],
+      inject: ['connection:authentication'],
       apply(ctx: Context) {
         connection = new HostConnectionService(ctx, [])
       },

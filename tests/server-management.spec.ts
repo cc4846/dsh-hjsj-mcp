@@ -686,6 +686,41 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
       expect(tokenStore.getTokens('persist-fail')?.accessToken).toBe('keep-me')
       expect(store.get('persist-fail')?.url).toBe('https://a.example.com/mcp')
     })
+
+    it('stores, preserves and clears displayName without changing the internal server name', async () => {
+      vi.spyOn(ServerPool.prototype, 'startAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'stopAll').mockResolvedValue(undefined)
+      vi.spyOn(ServerPool.prototype, 'upsertServer').mockImplementation(async function (this: any, name, cfg) {
+        this.config.servers[name] = cfg
+      })
+      const { call } = makeRpcHarness()
+      const store = new ServerConfigStore()
+      const base = {
+        name: 'hjtest',
+        transport: 'streamable-http',
+        url: 'http://127.0.0.1:8083/mcp',
+      }
+
+      expect((await call('servers/upsert', { ...base, displayName: ' 宏景测试 ' })).ok).toBe(true)
+      expect(store.get('hjtest')?.displayName).toBe('宏景测试')
+      expect((store.get('hjtest') as any)?.name).toBeUndefined()
+      let status = (await call('servers/status', {})).value as Array<{ name: string; displayName?: string }>
+      expect(status.find(s => s.name === 'hjtest')).toMatchObject({ name: 'hjtest', displayName: '宏景测试' })
+
+      // Older clients that omit displayName keep the stored value.
+      expect((await call('servers/upsert', base)).ok).toBe(true)
+      expect(store.get('hjtest')?.displayName).toBe('宏景测试')
+
+      // JSON import sends an explicit empty string to clear the old display name.
+      expect((await call('servers/upsert', { ...base, displayName: '' })).ok).toBe(true)
+      expect(store.get('hjtest')?.displayName).toBeUndefined()
+      status = (await call('servers/status', {})).value as Array<{ name: string; displayName?: string }>
+      expect(status.find(s => s.name === 'hjtest')?.displayName).toBeUndefined()
+
+      expect((await call('servers/upsert', { ...base, displayName: '宏'.repeat(121) })).ok).toBe(false)
+      expect((await call('servers/upsert', { ...base, displayName: 42 })).ok).toBe(false)
+      expect((await call('servers/upsert', { ...base, displayName: '宏景\n测试' })).ok).toBe(false)
+    })
   })
 
   describe('ServerPool hot-reload lifecycle', () => {
@@ -717,6 +752,7 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
       })
 
       await pool.upsertServer('dyn', {
+        displayName: '动态服务器',
         transport: 'streamable-http',
         url: 'https://mcp.example.com/mcp',
         source: 'ui',
@@ -730,6 +766,7 @@ describe('Server Management, Probe, SSRF & Hot-Reload', () => {
       expect(startSpy).toHaveBeenCalledWith('dyn', expect.objectContaining({ url: 'https://mcp.example.com/mcp' }), expect.any(AbortSignal))
       expect(pool.getStatusSnapshot().find(s => s.name === 'dyn')).toMatchObject({
         name: 'dyn',
+        displayName: '动态服务器',
         source: 'ui',
         connected: true,
       })

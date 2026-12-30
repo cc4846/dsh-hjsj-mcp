@@ -26,8 +26,8 @@ Compared with upstream, this fork adds three things the 宏景HCM MCP servers ne
 ## Features
 
 - **Interactive MCP Apps (`ui://`)**: Renders tools declaring `_meta.ui.resourceUri` ([MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), SEP-1865) as sandboxed iframes with auto-generated CSP, `Interactive App` badge, and anti-collapse behavior. Plain `http`/`ws` origins are accepted only on loopback hosts, so a local dev server can be embedded.
-- **Built-in MCP Servers UI**: Add, probe, edit, hot-reload, and inspect remote MCP servers directly from **Plugins → MCP Servers** without restarting DSH.
-- **App actions (`tools/call` & `ui/message`)**: Gated per server via `allowAppToolCalls` (default `'deny'`) and `allowAppMessages` (default `'approve'`, with provenance stamping and rate limits).
+- **Built-in MCP Servers UI**: Import remote MCP servers from `mcp.json` by drag-and-drop, edit, hot-reload, and inspect them directly from **Plugins → dsh-hjsj-mcp → Settings** without restarting DSH.
+- **App actions (`tools/call` & `ui/message`)**: Gated per server via `allowAppToolCalls` (default `'deny'`; `mcp.json` import defaults to `'allow'`) and `allowAppMessages` (default `'approve'`, with provenance stamping and rate limits).
 - **Host link opening (`ui/open-link`)**: apps can ask the host to open a validated `http(s)` link in a new tab; the host advertises `openLinks` and answers `{ isError: true }` when the URL is rejected or `window.open` fails.
 - **MCP resources as tools**: `list_mcp_resources({ server? })` and `read_mcp_resource({ server, uri })` expose resources published by any connected server (for example `hrms://…/query-rules`), the same generic shape Claude Code uses, so tools whose instructions say "read resources/read first" work; `ui://` app documents are not exposed.
 - **MCP Elicitation (`form` + `url`)**: Supports [MCP Elicitation (`2025-11-25`)](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation) prompts in a host-wide overlay (`shell.overlay`) plus automatic single retry on `-32042` (`UrlElicitationRequired`).
@@ -54,7 +54,7 @@ Compared with upstream, this fork adds three things the 宏景HCM MCP servers ne
 ## Requirements
 
 - Node.js `>= 22` and Cordis `>= 4.0.2`
-- DSH **0.3.x** with a `web` profile for the iframe UI. `peerDependencies` accept both the `0.2.x` line (`^0.2.1-rc.5`) and the `0.3.x` line (`^0.3.0-rc.1`); DSH `0.3.0-rc.1` is what this fork is developed and tested against. See [docs/dsh-compatibility.md](docs/dsh-compatibility.md).
+- DSH `>= 0.3.0-rc.1 < 1.0.0-0` (including `0.x` prereleases) with a `web` profile for the iframe UI. This window is declared in `engines.dsh` (and mirrored in the `@deepseek-ai/dsh-*` peers); DSH `0.4.0-rc.1` is the tested baseline, and a scheduled CI patrol checks new DSH releases. See [docs/dsh-compatibility.md](docs/dsh-compatibility.md).
 
 ---
 
@@ -80,11 +80,11 @@ dsh plugin --profile desktop add https://github.com/cc4846/dsh-hjsj-mcp/releases
 
 **Via the DSH UI (recommended for remote servers):**
 
-1. Open **Plugins → MCP Servers**.
-2. Click **Add server** and paste your remote MCP endpoint URL (`streamable-http` or `sse`).
-3. DSH auto-probes the transport and auth mode (`None`, `Header`, `OAuth`, or `M2M`), saves to `~/.dsh/mcp-apps/servers.json`, and connects immediately — no restart needed.
+1. Prepare an `mcp.json` in the common `{ "mcpServers": { "<id>": { ... } } }` format. The outer key is the stable internal server ID (ASCII letters, digits, `-` or `_`; no `__` and no trailing `_`); an optional inner `name` is shown as the Chinese display name. `type: "streamableHttp"` / `"sse"`, `timeout`, `headers`, `oauth` and the optional plugin policies are mapped automatically; see [Configuration](docs/configuration.md#importing-mcpjson-from-the-mcp-servers-page).
+2. Open **Plugins → dsh-hjsj-mcp → Settings**.
+3. Drag `mcp.json` onto the page, or click **Import JSON** and choose the file. New names are created and an existing UI-managed name is updated in place; imported servers are saved to `~/.dsh/mcp-apps/servers.json` and connect immediately — no restart needed. Unspecified `allowAppToolCalls` defaults to `'allow'` and can be turned off under **Edit → Advanced**; enable `oauth` explicitly when needed.
 
-The header editor stays available for every auth mode except `None`, so an OAuth-protected gateway that also requires a static header (e.g. `X-MCP-APP-ID`) is configured in one dialog. When the authorization server runs on a different origin than the MCP endpoint, tick *Send these headers to the authorization server too* (`oauth.forwardHeaders`).
+To change an existing server (including headers, OAuth and advanced policies), open its row menu and choose **Edit**.
 
 **Via YAML (for local `stdio` servers or elevated policies):**
 
@@ -116,7 +116,7 @@ If you added servers via YAML, restart DSH. Then call a tool whose definition de
 
 A hosted demo exercises OAuth `client_credentials`, form + URL + out-of-band (-32042) elicitation, and task-augmented calls with live status and cancellation.
 
-1. **Plugins → MCP Servers → Add server** and paste `https://dsh-demo-all-in-one.keita-atticot.workers.dev/mcp`.
+1. Open **Plugins → dsh-hjsj-mcp → Settings** and, via **Import JSON**, add a server for `https://dsh-demo-all-in-one.keita-atticot.workers.dev/mcp`.
 2. DSH probes it as **M2M**; enter client id `demo-client` and secret `demo-secret`.
 3. Call these tools from the agent:
 
@@ -157,7 +157,7 @@ For full internals (CSP synthesis, handshake buffering, tool fingerprinting, ant
 
 - **Tools show up twice**: Do not register the same MCP server in both `@deepseek-ai/dsh-mcp-client` and `dsh-hjsj-mcp`.
 - **`${VAR}` isn't expanding**: `DSH_*`, secret-shaped names (`KEY`/`PASSWORD`/`SECRET`/`TOKEN`), and agent sockets are blocked unless listed in that server's `allowedVars` (YAML only).
-- **App button does nothing**: `allowAppToolCalls` defaults to `'deny'`. Set `'approve'` (requires an active agent turn) or `'allow'` (YAML only).
+- **App button does nothing**: `allowAppToolCalls` defaults to `'deny'` for manual/YAML configs and `'allow'` for `mcp.json` imports. Set `'approve'` (requires an active agent turn) or `'allow'` in **Edit → Advanced → App tool calls**.
 - **App asks for a link and nothing opens**: the host must advertise `openLinks`, which this fork does; if the tab is blocked, allow pop-ups for DSH.
 - **Remote connection rejected**: Plain `http://` is loopback-only (`localhost`, `127.0.0.1`, `::1`); use `https://` elsewhere.
 - **OAuth sign-in 404s on `/register` or `.well-known`**: the plugin follows the server's `WWW-Authenticate: Bearer resource_metadata="…"` hint; if the authorization server lives under a sub-path (e.g. a `/hrms` servlet context), reverse-proxy `https://host/.well-known/*` to `https://host/hrms/.well-known/*`.

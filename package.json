@@ -58,7 +58,8 @@
     "icon.svg"
   ],
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.0.0",
+    "dsh": ">=0.3.0-rc.1 <1.0.0-0"
   },
   "packageManager": "pnpm@11.22.0",
   "icon": "./icon.svg",
@@ -77,13 +78,13 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",
-    "@deepseek-ai/dsh-agent": "^0.2.1-rc.5 || ^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-connection": "^0.2.1-rc.5 || ^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-plugin-manager": "^0.2.1-rc.5 || ^0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-tool": "^0.2.1-rc.5 || ^0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm": "^0.2.1-rc.5 || ^0.3.0-rc.1",
-    "@deepseek-ai/dsh-subprocess": "^0.2.1-rc.5 || ^0.3.0-rc.1",
-    "@deepseek-ai/dsh-user-approval": "^0.2.1-rc.5 || ^0.3.0-rc.1"
+    "@deepseek-ai/dsh-agent": ">=0.3.0-rc.1 <1.0.0-0",
+    "@deepseek-ai/dsh-client-connection": ">=0.3.0-rc.1 <1.0.0-0",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": ">=0.3.0-rc.1 <1.0.0-0",
+    "@deepseek-ai/dsh-client-ui-tool": ">=0.3.0-rc.1 <1.0.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.1 <1.0.0-0",
+    "@deepseek-ai/dsh-subprocess": ">=0.3.0-rc.1 <1.0.0-0",
+    "@deepseek-ai/dsh-user-approval": ">=0.3.0-rc.1 <1.0.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-agent": {
@@ -97,14 +98,15 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-agent": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-tool": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-llm-mock-server": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-user-approval": "0.3.0-rc.1",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-connection": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-tool": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm-mock-server": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-subprocess": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-user-approval": "0.4.0-rc.1",
     "@playwright/test": "1.57.0",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^22.15.0",

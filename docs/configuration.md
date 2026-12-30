@@ -2,18 +2,18 @@
 
 `dsh-mcp-apps` supports two ways to configure MCP servers:
 
-1. **In the DSH UI** (**Plugins → MCP Servers** or **Plugins → `dsh-mcp-apps`**): adds remote `streamable-http` / `sse` servers with automatic endpoint probing and live hot-reload (no DSH restart). Saved to `~/.dsh/mcp-apps/servers.json` (max 25 servers).
+1. **In the DSH UI** (**Plugins → dsh-hjsj-mcp → Settings**): import remote `streamable-http` / `sse` servers from `mcp.json` by drag-and-drop, then edit them in place with live hot-reload (no DSH restart). Saved to `~/.dsh/mcp-apps/servers.json` (max 25 servers).
 2. **In YAML** (`~/.dsh/profiles/web/cordis.patch.yml`): full configuration, required for local `stdio` servers and elevated permissions.
 
 ## UI vs YAML Capabilities
 
-| Feature | Plugins → MCP Servers UI | `cordis.patch.yml` (YAML) |
+| Feature | Plugin settings UI | `cordis.patch.yml` (YAML) |
 | :--- | :--- | :--- |
-| Remote `streamable-http` / `sse` | Yes (auto-probed, hot-reload) | Yes |
+| Remote `streamable-http` / `sse` | Yes (JSON import, hot-reload) | Yes |
 | Local `stdio` subprocess | No | Yes |
 | OAuth (`authorization_code` DCR/static & `client_credentials`) | Yes | Yes |
-| Custom headers | Yes (stored literally, masked on read) | Yes (`${VAR}` expansion + `allowedVars`) |
-| `allowAppToolCalls` | `'deny'`, `'approve'`, or `'allow'` | `'deny'`, `'approve'`, or `'allow'` |
+| Custom headers | Yes (stored literally; values masked on read except `X-MCP-APP-ID`) | Yes (`${VAR}` expansion + `allowedVars`) |
+| `allowAppToolCalls` | `'deny'`, `'approve'`, or `'allow'` (JSON import defaults to `'allow'`; manual and YAML configs default to `'deny'`) | `'deny'`, `'approve'`, or `'allow'` |
 | `allowAppMessages` | `'deny'`, `'approve'`, or `'allow'` | `'deny'`, `'approve'`, or `'allow'` |
 | `elicitation` | Capped at `'form'` (never `'url'`/`'all'`) | `'deny'`, `'form'`, `'url'`, or `'all'` |
 | `enableTasks` | Yes | Yes |
@@ -21,6 +21,30 @@
 | `externalUrl` | Configured in YAML (shared) | Yes |
 
 For why UI-managed configs enforce these boundaries on both write and read, see [Security Model](security.md#ui-managed-server-boundaries).
+
+## Importing `mcp.json` from the MCP Servers page
+
+Drag an `mcp.json` file onto the **MCP Servers** page (or click **Import JSON**) to add remote servers. The parser accepts the common `{"mcpServers": { ... }}` shape and maps fields as follows:
+
+| JSON field | Plugin field | Notes |
+| :--- | :--- | :--- |
+| `mcpServers.<name>` | internal server ID | ASCII letters, digits, `-` or `_`; no `__` and no trailing `_`. This key stays the stable ID for config storage, OAuth tokens, tool names and session metadata. |
+| `name` | `displayName` | Optional Chinese/English display name shown in the MCP Servers UI (maximum 120 characters). Omitting it on an overwrite clears the old display name; the connector list then shows “Unnamed connector” instead of the internal ID. |
+| `type` or `transport` | `transport` | `streamableHttp` / `streamable-http` / `streamable_http` / `http` → `streamable-http`; `sse` → `sse`. `stdio` is rejected; configure local servers in `cordis.patch.yml`. |
+| `url` | `url` | Same URL checks as the manual add dialog. |
+| `headers` | `headers` | Object of string values, passed literally. |
+| `timeout` or `toolCallTimeoutMs` | `toolCallTimeoutMs` | Positive number of milliseconds. |
+| `allowAppToolCalls` | same | Optional boolean or `deny` / `approve` / `allow`. JSON import defaults to `'allow'` when omitted; explicit values win and can later be changed under **Edit → Advanced → App tool calls**. |
+| `allowAppMessages` | same | Optional boolean or `deny` / `approve` / `allow`; the normal `'approve'` default applies when omitted. |
+| `elicitation` | same | Optional; `form` or `deny` only (UI boundary). |
+| `enableTasks`, `maxMessageBytes` | same | Optional; the usual UI-managed constraints apply. |
+| `oauth` | same | Optional; not enabled by default. Set `true` (or an OAuth object) when the server needs OAuth. A same-origin overwrite that keeps OAuth retains existing tokens; changing the URL origin or removing OAuth clears old credentials. |
+
+Importing an entry whose key matches an existing **UI-managed** server overwrites that server; new names are created. A server defined in `cordis.patch.yml` is still rejected by the host, and the import notice reports created, updated and skipped counts plus per-entry errors. Duplicate names inside one file are rejected. Accepted entries are saved through the normal `mcp-apps/servers/upsert` host RPC, so URL/SSRF validation, YAML conflicts, and the 25-server limit still apply.
+
+`X-MCP-APP-ID` is treated as a shareable application identifier rather than a secret: when editing a saved server, its value is returned to the browser and starts hidden behind a password field, with an eye button to reveal or hide it. `Authorization`, `X-Api-Key` and other header values remain masked and are never returned to the browser. The optional `uuid` field is ignored.
+
+Adding a server manually with **+ Add** has been removed; the connector dialog remains available from a row's **Edit** action for changing saved servers. The dialog's editable **Name** field maps to `displayName`; the internal ID is not shown or changed there. Other editable fields cover headers, OAuth, and advanced policies.
 
 ---
 
@@ -191,8 +215,8 @@ Before `0.2.3`, `dsh-mcp-apps` was not a self-activating bundle, so configs used
 Because `0.2.3+` automatically inserts `id: mcp-apps`, keeping an old `- insert:` creates a duplicate plugin instance and crashes on load (`exact Fetch route "..." is already registered`):
 
 1. Delete the old `- insert:` block for `dsh-mcp-apps` from `cordis.patch.yml`.
-2. Replace it with a bare `- id: mcp-apps` patch (or add remote servers via **Plugins → MCP Servers**).
+2. Replace it with a bare `- id: mcp-apps` patch (or add remote servers through **Plugins → dsh-hjsj-mcp → Settings → Import JSON**).
 3. Verify exactly one `dsh-mcp-apps` row is composed:
    ```bash
-   pnpm dlx @deepseek-ai/dsh@0.2.1-rc.5 --profile web --dump-config
+   pnpm dlx @deepseek-ai/dsh@0.4.0-rc.1 --profile web --dump-config
    ```

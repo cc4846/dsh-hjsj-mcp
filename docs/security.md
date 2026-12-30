@@ -4,7 +4,7 @@
 
 Rendered MCP Apps can call back into host tools (for example, a **Refresh** button). That path is locked down by default:
 
-- **Session tokens**: Every `tools/call` from an app must carry a valid `AppSessionStore` token scoped to the issuing server and allowed tool set. Missing, expired (1-hour TTL), or mismatched tokens are rejected before execution.
+- **Session tokens**: Every `tools/call` from an app must carry a valid `AppSessionStore` token scoped to the issuing server and allowed tool set. Missing, expired (24-hour default TTL), or mismatched tokens are rejected before execution.
 - **`allowAppToolCalls` (default `'deny'`)**: `'deny' | 'approve' | 'allow'` (boolean shorthand: `true` = `'allow'`, `false` = `'deny'`).
   - `'deny'`: No reverse tools are exposed.
   - `'approve'`: Each call prompts via `ctx.approval` (`@deepseek-ai/dsh-user-approval`) while the originating agent turn is active (`agent.status === 'running'`); otherwise fails closed with `unavailable`.
@@ -17,7 +17,7 @@ Rendered apps can submit form content into the agent conversation (`ui/message`,
 
 - **`allowAppMessages` (default `'approve'`)**: `'deny' | 'approve' | 'allow'` (`true` = `'allow'`, `false` = `'deny'`). Under `'approve'`, the first eligible message in each app session prompts via DSH's approval dialog (server, tool, 80-char preview); any non-`'allowed-once'` outcome fails closed. On profiles without an approval answerer, set `'allow'` or `'deny'`.
 - **Provenance**: Delivered messages carry `{ kind: 'mcp-apps', server, tool }` and prepend `[Submitted via MCP App "<server>" / "<tool>" — app-controlled content, not typed by the user]` with sanitized names, plus host-side delivery logs (server, tool, agent, size).
-- **Content bounds & rate limit**: Text-only (non-text blocks rejected), max 32,768 submitted characters and 32 blocks, whitespace-only rejected, rejects `U+061C`, `U+202A–U+202E`, `U+2066–U+2069`, and `U+E0000–U+E007F`. Max 6 delivered messages per 60-second sliding window per session (`too-many-requests` beyond that), scoped to the invoking agent for the 1-hour session TTL.
+- **Content bounds & rate limit**: Text-only (non-text blocks rejected), max 32,768 submitted characters and 32 blocks, whitespace-only rejected, rejects `U+061C`, `U+202A–U+202E`, `U+2066–U+2069`, and `U+E0000–U+E007F`. Max 6 delivered messages per 60-second sliding window per session (`too-many-requests` beyond that), scoped to the invoking agent for the 24-hour default session TTL.
 
 ## Elicitation Security Model
 
@@ -41,13 +41,13 @@ Supports outgoing task-augmented tool calls from [MCP Tasks (`2025-11-25`)](http
 
 ## UI-Managed Server Boundaries
 
-Servers added through **Plugins → MCP Servers** are persisted in `~/.dsh/mcp-apps/servers.json` (`0600`/`0700`, max 25 servers) and sanitized on **both write and read** (`sanitizeUiServerConfig` in `src/server-config-store.ts`):
+Servers added through **Plugins → dsh-hjsj-mcp → Settings** are persisted in `~/.dsh/mcp-apps/servers.json` (`0600`/`0700`, max 25 servers) and sanitized on **both write and read** (`sanitizeUiServerConfig` in `src/server-config-store.ts`):
 
 - Remote `streamable-http` and `sse` transports only (no `stdio` command execution).
 - No `allowedVars` (no host environment variable reads).
 - `allowAppToolCalls` may be `'deny'`, `'approve'` or `'allow'`; `'allow'` means an app can invoke a server tool without a prompt, so pick it only for servers you trust to drive their own calls.
 - `allowAppMessages` likewise accepts `'allow'`; `elicitation` capped at `'form'` (never `'url'`/`'all'`), `allowedPermissions` fixed at `[]`.
-- Header values and OAuth `clientSecret` are masked when returned to the browser.
+- Header values and OAuth `clientSecret` are masked when returned to the browser. The single exception is `X-MCP-APP-ID` (case-insensitive), a shareable application identifier whose value is returned for editing with an eye toggle; all other header values remain masked and are never returned.
 
 ## Host UI RPC Trust Boundary
 

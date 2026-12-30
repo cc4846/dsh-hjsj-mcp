@@ -35,6 +35,7 @@ export type AuthKind = 'oauth' | 'm2m' | 'header' | 'none'
 
 export interface ServerStatus {
   name: string
+  displayName?: string
   transport: string
   connected: boolean
   toolCount: number
@@ -139,11 +140,13 @@ export function parseServerStatus(value: unknown): ServerStatus | null {
     : undefined
   const oauth = item.oauth !== undefined ? parseOAuthStatus(item.oauth) ?? undefined : undefined
   const source: ServerSource | undefined = item.source === 'ui' || item.source === 'yaml' ? item.source : undefined
+  const displayName = typeof item.displayName === 'string' ? item.displayName.trim() : ''
   const authKind: AuthKind | undefined = (
     item.authKind === 'oauth' || item.authKind === 'm2m' || item.authKind === 'header' || item.authKind === 'none'
   ) ? item.authKind : undefined
   return {
     name: item.name,
+    ...(displayName ? { displayName } : {}),
     transport: item.transport,
     connected: item.connected,
     toolCount: item.toolCount,
@@ -480,6 +483,8 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
     }
   }
 
+  const displayName = server.displayName || server.name
+
   return (
     <div data-mcp-apps-status-row={server.name}>
       <button
@@ -492,7 +497,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
         title={t('status.expandTools')}
       >
         <ConnectionPill connected={server.connected} />
-        <span style={{ fontWeight: 600 }}>{server.name}</span>
+        <span style={{ fontWeight: 600 }}>{displayName}</span>
         <span style={TRANSPORT_CHIP_STYLE}>{server.transport}</span>
         <span style={MUTED_TEXT_STYLE}>
           {t(server.toolCount === 1 ? 'connectors.toolCount.one' : 'connectors.toolCount.other', { count: server.toolCount })}
@@ -554,7 +559,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
                 }
               }}
               style={{ ...DISCONNECT_BUTTON_STYLE, opacity: disconnecting ? 0.6 : 1, cursor: disconnecting ? 'default' : 'pointer' }}
-              title={`${t('connectors.disconnect')} ${server.name}`}
+              title={`${t('connectors.disconnect')} ${displayName}`}
             >
               {disconnecting ? t('connectors.disconnecting') : t('connectors.disconnect')}
             </span>
@@ -574,7 +579,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
               }
             }}
             style={{ ...RETRY_BUTTON_STYLE, opacity: retrying ? 0.6 : 1, cursor: retrying ? 'default' : 'pointer' }}
-            title={t('status.retryServer', { name: server.name })}
+            title={t('status.retryServer', { name: displayName })}
           >
             {retrying ? t('status.retrying') : t('status.retry')}
           </span>
@@ -639,7 +644,7 @@ function ServerRow({ server, tasks, connection, onRefresh, isExpanded, onToggle 
             placeholder={t('tools.filter.placeholder')}
             style={FILTER_INPUT_STYLE}
             className="mcpAppsStatusFilterInput"
-            aria-label={`Filter tools for ${server.name}`}
+            aria-label={`Filter tools for ${displayName}`}
           />
           {groups.length === 0 ? (
             <div style={{ fontSize: 11, ...MUTED_TEXT_STYLE, padding: '4px 0' }}>{t('tools.emptyFiltered')}</div>

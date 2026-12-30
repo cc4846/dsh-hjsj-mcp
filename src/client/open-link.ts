@@ -27,41 +27,46 @@ type OpenWindow = (url: string) => unknown
 /**
  * Default opener.
  *
- * `window.open(url, '_blank', 'noopener,noreferrer')` returns `null` *by
- * specification* whenever `noopener` is requested — even though the tab really
- * opened. Using it made every successful open look like a blocked popup, so the
- * View reported "cannot open this link" on a link the browser had actually
- * opened. Instead, open a blank window, sever `opener`, and navigate it: the
- * isolation outcome is the same (the opened page cannot reach `window.opener`,
- * and a navigation from `about:blank` carries no referrer), while a genuine
- * popup block is still observable as `null`.
+ * Opens the actual URL rather than `about:blank`: DSH Desktop's Electron main
+ * process intercepts http(s) window-open requests and hands them to the OS
+ * browser, while denying an in-app window (the renderer therefore receives
+ * `null`). Opening `about:blank` is ignored by that handler, which made every
+ * View link look blocked on Desktop. In a normal browser a successful open
+ * returns the new window, whose `opener` we sever immediately.
  */
-export function openDetachedInNewWindow(url: string): Window | null {
-  const handle = window.open('about:blank', '_blank')
+export function openInNewWindow(url: string): Window | null {
+  const handle = window.open(url, '_blank')
   if (!handle) return null
   try {
     handle.opener = null
   } catch {
-    // Cross-origin handle: navigating it below is still worth attempting.
-  }
-  try {
-    handle.location.replace(url)
-  } catch {
-    return null
+    // A cross-origin handle can refuse the opener write; the link still opened.
   }
   return handle
+}
+
+/** DSH Desktop runs in Electron, where the main-process window-open handler opens http(s) URLs externally. */
+export function isDesktopRenderer(): boolean {
+  try {
+    if (typeof window !== 'undefined' && 'dshDesktop' in window) return true
+    return typeof navigator !== 'undefined' && /\bElectron\//i.test(navigator.userAgent)
+  } catch {
+    return false
+  }
 }
 
 /**
  * Opens an already-validated URL in a new browser tab and reports whether the
  * browser accepted it. A `null`/`undefined` return from the opener means a
- * popup blocker (or a host that does not allow popups) refused the open; the
- * caller reports `isError` to the app so it can offer a manual fallback.
+ * popup blocker refused the open — except in DSH Desktop, where the handler
+ * always denies the in-app window after opening the URL externally. The caller
+ * reports `isError` on failure so the host can offer a manual fallback link.
  */
-export function openExternalUrl(url: string, open: OpenWindow = openDetachedInNewWindow): boolean {
+export function openExternalUrl(url: string, open: OpenWindow = openInNewWindow, desktop = isDesktopRenderer()): boolean {
   try {
     const handle = open(url)
-    return handle !== null && handle !== undefined
+    if (handle !== null && handle !== undefined) return true
+    return desktop
   } catch {
     return false
   }

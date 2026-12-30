@@ -5,7 +5,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ConnectorsPage } from '../src/client/ConnectorsPage'
 import { groupToolsByNamespace } from '../src/client/ToolsDrawer'
-import { PLUGIN_PACKAGE_NAME } from '../src/constants'
 
 ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -235,7 +234,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
       removeItem.click()
     })
     const deleteModal = container!.querySelector('[data-mcp-apps-delete-modal]')!
-    expect(deleteModal.textContent).toContain('Remove connector “linear”?')
+    expect(deleteModal.textContent).toContain('Remove connector “Unnamed connector”?')
     const confirmBtn = Array.from(deleteModal.querySelectorAll('button')).find(b => b.textContent === 'Remove')!
     await act(async () => {
       confirmBtn.click()
@@ -375,96 +374,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     expect(JSON.stringify(payload)).not.toContain('X-Api-Key')
   })
 
-  it('saves a dynamic-registration connector directly when the host has externalUrl', async () => {
-    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
-      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
-      if (endpoint === 'mcp-apps/servers/probe') {
-        return { ok: true as const, value: { ok: true, transport: 'streamable-http', auth: 'oauth-dcr', hasExternalUrl: true } }
-      }
-      if (endpoint === 'mcp-apps/servers/upsert') return { ok: true as const, value: { server: { name: 'my-oauth' } } }
-      return { ok: true as const, value: [] }
-    })
-    await renderPage(call)
-
-    await act(async () => {
-      ;(container!.querySelector('[data-mcp-apps-add-connector]') as HTMLButtonElement).click()
-    })
-    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    await act(async () => {
-      setInputValue(modal.querySelector('#dsh-mcp-connector-name') as HTMLInputElement, 'my-oauth')
-      setInputValue(modal.querySelector('#dsh-mcp-connector-url') as HTMLInputElement, 'https://mcp.example.com/mcp')
-    })
-    await act(async () => {
-      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Continue')!.click()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/upsert', expect.objectContaining({
-      name: 'my-oauth',
-      oauth: true,
-    }))
-    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
-  })
-
-  it('auto-slugifies Name, probes on Continue, and saves directly when auth is none', async () => {
-    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
-      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
-      if (endpoint === 'mcp-apps/servers/probe') {
-        return { ok: true as const, value: { ok: true, transport: 'streamable-http', auth: 'none', hasExternalUrl: true } }
-      }
-      if (endpoint === 'mcp-apps/servers/upsert') return { ok: true as const, value: { server: { name: 'my-linear' } } }
-      return { ok: true as const, value: [] }
-    })
-    await renderPage(call)
-
-    const addBtn = container!.querySelector('[data-mcp-apps-add-connector]') as HTMLButtonElement
-    await act(async () => {
-      addBtn.click()
-    })
-
-    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    // The trust banner was removed; step 1 opens straight on the form.
-    expect(modal.textContent).not.toContain('Only connect to MCP servers you trust')
-    expect(modal.querySelector('#dsh-mcp-connector-name')).not.toBeNull()
-
-    const continueBtn = Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Continue')!
-    expect(continueBtn.disabled).toBe(true)
-
-    const nameInput = modal.querySelector('#dsh-mcp-connector-name') as HTMLInputElement
-    const urlInput = modal.querySelector('#dsh-mcp-connector-url') as HTMLInputElement
-    await act(async () => {
-      setInputValue(nameInput, 'My Linear!')
-    })
-    expect(continueBtn.disabled).toBe(true)
-
-    await act(async () => {
-      setInputValue(urlInput, 'https://mcp.linear.app/mcp')
-    })
-    expect(continueBtn.disabled).toBe(false)
-
-    expect(modal.querySelector('[data-mcp-apps-slug-preview]')?.textContent).toContain('my-linear')
-
-    await act(async () => {
-      continueBtn.click()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/probe', { url: 'https://mcp.linear.app/mcp' })
-    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/upsert', expect.objectContaining({
-      name: 'my-linear',
-      transport: 'streamable-http',
-      url: 'https://mcp.linear.app/mcp',
-      headers: {},
-      oauth: false,
-      allowAppToolCalls: 'deny',
-    }))
-    // Modal closed automatically after save
-    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
-  })
-
-  it('reveals Step 2 when auth is oauth-dcr without externalUrl and allows editing with masked secrets and Advanced options', async () => {
+  it('edits an existing server with masked secrets, the Advanced section, and an origin-change warning', async () => {
     const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
       if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: makeServers() }
       if (endpoint === 'mcp-apps/servers/config') {
@@ -489,33 +399,14 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     })
     await renderPage(call)
 
-    // 1. Add flow revealing Step 2 externalUrl YAML instruction
-    await act(async () => {
-      ;(container!.querySelector('[data-mcp-apps-add-connector]') as HTMLButtonElement).click()
-    })
-    let modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    await act(async () => {
-      setInputValue(modal.querySelector('#dsh-mcp-connector-name') as HTMLInputElement, 'figma')
-      setInputValue(modal.querySelector('#dsh-mcp-connector-url') as HTMLInputElement, 'https://mcp.figma.com/mcp')
-    })
-    await act(async () => {
-      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Continue')!.click()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    expect(modal.querySelector('[data-mcp-apps-external-url-hint]')?.textContent).toContain('cordis.patch.yml')
-    await act(async () => {
-      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Cancel')!.click()
-    })
-
-    // 2. Edit existing server: shows masked header, origin-change warning, and Advanced section
+    // Edit existing server: shows masked header, origin-change warning, and Advanced section
     await act(async () => {
       ;(container!.querySelector('[data-mcp-apps-menu-trigger="linear"]') as HTMLButtonElement).click()
     })
     await act(async () => {
       Array.from(container!.querySelectorAll<HTMLButtonElement>('[data-mcp-apps-menu="linear"] button')).find(b => b.textContent === 'Edit')!.click()
     })
-    modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
+    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
     const valueInput = modal.querySelector('input[aria-label="Header value"]') as HTMLInputElement
     expect(valueInput.placeholder).toContain('unchanged')
 
@@ -533,7 +424,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     expect(modal.querySelector('[data-mcp-apps-origin-warning]')).not.toBeNull()
   })
 
-  it('renders 3 skeleton rows on initial load, omits redundant heading, sends headers:{} on auth switch, and honors hasExternalUrl in Edit mode', async () => {
+  it('renders 3 skeleton rows on initial load, omits redundant heading, sends headers:{} on auth switch, and omits the removed externalUrl hint', async () => {
     let resolveInitialStatus!: (v: any) => void
     const pendingInitialStatus = new Promise(resolve => { resolveInitialStatus = resolve })
     let statusCalls = 0
@@ -573,7 +464,6 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     // Skeleton rows while loading, root aria-label="MCP Servers", no <h2>
     expect(container.querySelector('[data-mcp-apps-connectors]')?.getAttribute('aria-label')).toBe('MCP Servers')
     expect(container.querySelector('h2')).toBeNull()
-    expect(container.querySelector('[data-mcp-apps-attribution]')).toBeNull()
     expect((container.querySelector('input[type="search"]') as HTMLInputElement).placeholder).toBe('Search MCP servers…')
     expect(container.querySelector('[data-mcp-apps-skeleton-table]')).not.toBeNull()
     expect(container.querySelectorAll('[data-mcp-apps-skeleton-row]')).toHaveLength(3)
@@ -584,7 +474,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
       await Promise.resolve()
     })
 
-    // Edit server with hasExternalUrl: false and headers -> switch to oauth-dcr shows externalUrl notice -> switch to none sends headers: {}
+    // Edit server with hasExternalUrl: false and headers -> switch to oauth-dcr omits the old externalUrl hint -> switch to none sends headers: {}
     await act(async () => {
       ;(container!.querySelector('[data-mcp-apps-menu-trigger="linear"]') as HTMLButtonElement).click()
     })
@@ -597,7 +487,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     await act(async () => {
       setInputValue(authSelect, 'oauth-dcr')
     })
-    expect(modal.querySelector('[data-mcp-apps-external-url-hint]')).not.toBeNull()
+    expect(modal.querySelector('[data-mcp-apps-external-url-hint]')).toBeNull()
 
     await act(async () => {
       setInputValue(authSelect, 'none')
@@ -899,6 +789,159 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     }))
   })
 
+  it('shows displayName in the list and edit modal, keeps the internal ID, and reveals X-MCP-APP-ID on demand', async () => {
+    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'hjtest',
+            displayName: '宏景测试',
+            transport: 'streamable-http',
+            connected: true,
+            toolCount: 0,
+            uiToolCount: 0,
+            source: 'ui',
+            authKind: 'header',
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/servers/config') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'hjtest',
+            displayName: '宏景测试',
+            transport: 'streamable-http',
+            url: 'http://127.0.0.1:8083/mcp',
+            headers: { 'X-MCP-APP-ID': 'ai', Authorization: '' },
+            secretKeys: ['Authorization'],
+            allowAppToolCalls: 'allow',
+            enableTasks: false,
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/servers/upsert') return { ok: true as const, value: { server: {} } }
+      return { ok: true as const, value: [] }
+    })
+    await renderPage(call)
+
+    const row = container!.querySelector('[data-mcp-apps-connector-row="hjtest"]')!
+    expect(row.textContent).toContain('宏景测试')
+    const search = container!.querySelector('input[type="search"]') as HTMLInputElement
+    await act(async () => {
+      setInputValue(search, '宏景')
+    })
+    expect(container!.querySelector('[data-mcp-apps-connector-row="hjtest"]')).not.toBeNull()
+    await act(async () => {
+      setInputValue(search, '')
+    })
+
+    await act(async () => {
+      ;(container!.querySelector('[data-mcp-apps-menu-trigger="hjtest"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      Array.from(container!.querySelectorAll<HTMLButtonElement>('[data-mcp-apps-menu="hjtest"] button'))
+        .find(b => b.textContent === 'Edit')!
+        .click()
+    })
+
+    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
+    expect(modal.querySelector('#dsh-mcp-connector-modal-title')?.textContent).toContain('宏景测试')
+    const nameInput = modal.querySelector('#dsh-mcp-connector-name-edit') as HTMLInputElement
+    expect(nameInput.value).toBe('宏景测试')
+    expect(nameInput.disabled).toBe(false)
+    expect(modal.querySelector('label[for="dsh-mcp-connector-name-edit"]')?.textContent).toBe('Name')
+    expect(modal.querySelector('#dsh-mcp-connector-display-name')).toBeNull()
+    expect(modal.textContent).not.toContain('Display name')
+
+    const valueInputs = modal.querySelectorAll<HTMLInputElement>('input[aria-label="Header value"]')
+    const appIdInput = valueInputs[0]!
+    const secretInput = valueInputs[1]!
+    expect(appIdInput.value).toBe('ai')
+    expect(appIdInput.type).toBe('password')
+    expect(secretInput.value).toBe('')
+    expect(secretInput.placeholder).toContain('unchanged')
+
+    const eyeButton = modal.querySelector<HTMLButtonElement>('button[aria-label="Show value for header X-MCP-APP-ID"]')!
+    expect(eyeButton.querySelector('svg path')?.getAttribute('d')).toBe('M3 3l18 18')
+    await act(async () => {
+      eyeButton.click()
+    })
+    expect(appIdInput.type).toBe('text')
+    expect(modal.querySelector('button[aria-label="Hide value for header X-MCP-APP-ID"] svg path')?.getAttribute('d'))
+      .toContain('M2 12c1-3 5-7 10-7')
+    expect(modal.querySelector('button[aria-label="Hide value for header X-MCP-APP-ID"]')).not.toBeNull()
+    await act(async () => {
+      modal.querySelector<HTMLButtonElement>('button[aria-label="Hide value for header X-MCP-APP-ID"]')!.click()
+    })
+    expect(appIdInput.type).toBe('password')
+    expect(secretInput.type).toBe('password')
+
+    await act(async () => {
+      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Save')!.click()
+      await Promise.resolve()
+    })
+    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/upsert', expect.objectContaining({
+      name: 'hjtest',
+      displayName: '宏景测试',
+      headers: { 'X-MCP-APP-ID': 'ai', Authorization: '' },
+      preserveHeaderKeys: ['Authorization'],
+    }))
+  })
+
+  it('shows an unnamed label instead of the internal ID when no name is set', async () => {
+    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
+      if (endpoint === 'mcp-apps/servers/status') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'hjtest',
+            transport: 'streamable-http',
+            connected: true,
+            toolCount: 0,
+            uiToolCount: 0,
+            source: 'ui',
+            authKind: 'none',
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/servers/config') {
+        return {
+          ok: true as const,
+          value: [{
+            name: 'hjtest',
+            transport: 'streamable-http',
+            url: 'http://127.0.0.1:8083/mcp',
+            headers: {},
+            secretKeys: [],
+            allowAppToolCalls: 'allow',
+            enableTasks: false,
+          }],
+        }
+      }
+      if (endpoint === 'mcp-apps/servers/upsert') return { ok: true as const, value: { server: {} } }
+      return { ok: true as const, value: [] }
+    })
+    await renderPage(call)
+
+    const row = container!.querySelector('[data-mcp-apps-connector-row="hjtest"]')!
+    expect(row.textContent).toContain('Unnamed connector')
+    expect(row.textContent).not.toContain('hjtest')
+
+    await act(async () => {
+      ;(container!.querySelector('[data-mcp-apps-menu-trigger="hjtest"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      Array.from(container!.querySelectorAll<HTMLButtonElement>('[data-mcp-apps-menu="hjtest"] button'))
+        .find(b => b.textContent === 'Edit')!
+        .click()
+    })
+    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
+    expect(modal.querySelector('#dsh-mcp-connector-modal-title')?.textContent).toContain('Unnamed connector')
+    expect((modal.querySelector('#dsh-mcp-connector-name-edit') as HTMLInputElement).value).toBe('')
+  })
+
   it('ignores stale out-of-order refresh responses', async () => {
     let resolveSlow!: (v: any) => void
     const slow = new Promise(resolve => { resolveSlow = resolve })
@@ -968,52 +1011,6 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     expect(container.querySelector('[data-mcp-apps-connector-row="stale-srv"]')).toBeNull()
   })
 
-  it('completes Step 2 header auth submission when probe returns header', async () => {
-    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
-      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
-      if (endpoint === 'mcp-apps/servers/probe') {
-        return { ok: true as const, value: { ok: true, transport: 'streamable-http', auth: 'header', hasExternalUrl: true } }
-      }
-      if (endpoint === 'mcp-apps/servers/upsert') return { ok: true as const, value: { server: { name: 'priv-api' } } }
-      return { ok: true as const, value: [] }
-    })
-    await renderPage(call)
-
-    await act(async () => {
-      ;(container!.querySelector('[data-mcp-apps-add-connector]') as HTMLButtonElement).click()
-    })
-    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    await act(async () => {
-      setInputValue(modal.querySelector('#dsh-mcp-connector-name') as HTMLInputElement, 'priv-api')
-      setInputValue(modal.querySelector('#dsh-mcp-connector-url') as HTMLInputElement, 'https://api.example.com/mcp')
-    })
-    await act(async () => {
-      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Continue')!.click()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    // Step 2 rendered for header auth
-    const valueInput = modal.querySelector('input[aria-label="Header value"]') as HTMLInputElement
-    expect(valueInput).not.toBeNull()
-    await act(async () => {
-      setInputValue(valueInput, 'Bearer tok-xyz')
-    })
-    await act(async () => {
-      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Add')!.click()
-      await Promise.resolve()
-    })
-
-    expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/servers/upsert', expect.objectContaining({
-      name: 'priv-api',
-      transport: 'streamable-http',
-      url: 'https://api.example.com/mcp',
-      headers: { Authorization: 'Bearer tok-xyz' },
-      oauth: false,
-    }))
-    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
-  })
-
   it('dispatches Connect, Reconnect, and Disconnect row actions', async () => {
     const openSpy = vi.fn()
     vi.stubGlobal('open', openSpy)
@@ -1056,128 +1053,6 @@ describe('ConnectorsPage & AddConnectorModal', () => {
       await Promise.resolve()
     })
     expect(call).toHaveBeenCalledWith('/api', 'mcp-apps/oauth/disconnect', { server: 'linear' })
-  })
-
-  it('closes AddConnectorModal via Esc or ✕, traps Tab focus, and restores focus to + Add', async () => {
-    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
-      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
-      return { ok: true as const, value: [] }
-    })
-    await renderPage(call)
-
-    const addBtn = container!.querySelector('[data-mcp-apps-add-connector]') as HTMLButtonElement
-    addBtn.focus()
-    expect(document.activeElement).toBe(addBtn)
-
-    // Open modal -> Esc closes & restores focus to + Add
-    await act(async () => {
-      addBtn.click()
-    })
-    let modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    expect(modal).not.toBeNull()
-
-    // Focus trap cycles from last button back to first button/input
-    const cancelBtn = Array.from(modal.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === 'Cancel')!
-    cancelBtn.focus()
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
-    })
-    const closeBtn = modal.querySelector('button[aria-label="Close modal"]')!
-    expect(document.activeElement).toBe(closeBtn)
-
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-    })
-    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
-    expect(document.activeElement).toBe(addBtn)
-
-    // Re-open -> the ✕ button closes & restores focus
-    await act(async () => {
-      addBtn.click()
-    })
-    modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    await act(async () => {
-      ;(modal.querySelector('button[aria-label="Close modal"]') as HTMLButtonElement).click()
-    })
-    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).toBeNull()
-    expect(document.activeElement).toBe(addBtn)
-  })
-
-  it('keeps AddConnectorModal open on an outside click or a text-selection drag', async () => {
-    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
-      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
-      return { ok: true as const, value: [] }
-    })
-    await renderPage(call)
-
-    const addBtn = container!.querySelector('[data-mcp-apps-add-connector]') as HTMLButtonElement
-    await act(async () => {
-      addBtn.click()
-    })
-    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    const dialog = modal.querySelector('[role="dialog"]') as HTMLElement
-
-    // Clicking the backdrop does not dismiss the dialog; only the ✕, Esc and Cancel do.
-    await act(async () => {
-      modal.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    })
-    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).not.toBeNull()
-
-    // Dragging the pointer across the dialog (selecting text) does not dismiss it either.
-    await act(async () => {
-      dialog.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 200, clientY: 200 }))
-      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 620, clientY: 520 }))
-    })
-    expect(container!.querySelector('[data-mcp-apps-connector-modal]')).not.toBeNull()
-  })
-
-  it('displays probe error state and servers/upsert error state in AddConnectorModal', async () => {
-    const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
-      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
-      if (endpoint === 'mcp-apps/servers/probe') {
-        return { ok: false as const, error: { code: 'bad-request', message: 'SSRF blocked IP', details: {} } }
-      }
-      if (endpoint === 'mcp-apps/servers/upsert') {
-        return { ok: false as const, error: { code: 'bad-request', message: 'Maximum servers reached', details: {} } }
-      }
-      return { ok: true as const, value: [] }
-    })
-    await renderPage(call)
-
-    await act(async () => {
-      ;(container!.querySelector('[data-mcp-apps-add-connector]') as HTMLButtonElement).click()
-    })
-    const modal = container!.querySelector('[data-mcp-apps-connector-modal]')!
-    await act(async () => {
-      setInputValue(modal.querySelector('#dsh-mcp-connector-name') as HTMLInputElement, 'srv1')
-      setInputValue(modal.querySelector('#dsh-mcp-connector-url') as HTMLInputElement, 'http://169.254.169.254/mcp')
-    })
-    await act(async () => {
-      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Continue')!.click()
-      await Promise.resolve()
-    })
-    expect(modal.querySelector('[role="alert"]')?.textContent).toContain('SSRF blocked IP')
-
-    // Probe succeeds -> upsert fails -> surfaces upsert error
-    call.mockImplementation(async (_: string, endpoint: string) => {
-      if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
-      if (endpoint === 'mcp-apps/servers/probe') {
-        return { ok: true as const, value: { ok: true, transport: 'streamable-http', auth: 'none', hasExternalUrl: true } }
-      }
-      if (endpoint === 'mcp-apps/servers/upsert') {
-        return { ok: false as const, error: { code: 'bad-request', message: 'Maximum servers reached', details: {} } }
-      }
-      return { ok: true as const, value: [] }
-    })
-    await act(async () => {
-      setInputValue(modal.querySelector('#dsh-mcp-connector-url') as HTMLInputElement, 'https://mcp.example.com/mcp')
-    })
-    await act(async () => {
-      Array.from(modal.querySelectorAll('button')).find(b => b.textContent === 'Continue')!.click()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-    expect(modal.querySelector('[role="alert"]')?.textContent).toContain('Maximum servers reached')
   })
 
   it('supports ArrowDown/ArrowUp/Home/End/Escape keyboard navigation and upward flip in overflow menu', async () => {
@@ -1239,7 +1114,7 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
-  it('renders the plugin attribution when showPluginAttribution is true and shows empty state CTA', async () => {
+  it('uses JSON import as the empty-state CTA', async () => {
     const call = vi.fn(async (_: string, endpoint: string): Promise<any> => {
       if (endpoint === 'mcp-apps/servers/status') return { ok: true as const, value: [] }
       return { ok: true as const, value: [] }
@@ -1251,26 +1126,20 @@ describe('ConnectorsPage & AddConnectorModal', () => {
     await act(async () => {
       root!.render(React.createElement(ConnectorsPage, {
         connection: { rpc: { call } } as any,
-        showPluginAttribution: true,
       }))
       await Promise.resolve()
       await Promise.resolve()
     })
 
-    expect(container.querySelector('[data-mcp-apps-attribution]')?.textContent).toBe(`Provided by ${PLUGIN_PACKAGE_NAME}`)
     const search = container.querySelector('input[type="search"]') as HTMLInputElement
     expect(search.placeholder).toBe('Search MCP servers…')
     expect(search.parentElement?.querySelector('svg')).not.toBeNull()
     expect(container.textContent).toContain('No MCP servers configured yet.')
 
-    // Empty state + Add CTA opens modal
-    const emptyAddBtn = Array.from(container.querySelectorAll('button'))
-      .filter(b => b.textContent === '+ Add')
-      .at(-1)!
-    await act(async () => {
-      emptyAddBtn.click()
-    })
-    expect(container.querySelector('[data-mcp-apps-connector-modal]')).not.toBeNull()
+    expect(container.querySelector('[data-mcp-apps-add-connector]')).toBeNull()
+    const emptyImportBtn = container.querySelector('[data-mcp-apps-import-json-empty]') as HTMLButtonElement
+    expect(emptyImportBtn.textContent).toBe('Import JSON')
+    expect(container.querySelector('[data-mcp-apps-json-input]')).not.toBeNull()
   })
 
   describe('ToolsDrawer & groupToolsByNamespace', () => {

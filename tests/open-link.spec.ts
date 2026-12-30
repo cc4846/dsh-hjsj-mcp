@@ -32,41 +32,50 @@ describe('toSafeExternalUrl', () => {
 describe('openExternalUrl', () => {
   it('reports success when the browser returns a window handle', () => {
     const open = vi.fn(() => ({}) as unknown)
-    expect(openExternalUrl('https://example.com', open)).toBe(true)
+    expect(openExternalUrl('https://example.com', open, false)).toBe(true)
     expect(open).toHaveBeenCalledWith('https://example.com')
   })
 
   it('reports a blocked popup when the browser returns null', () => {
-    expect(openExternalUrl('https://example.com', () => null)).toBe(false)
+    expect(openExternalUrl('https://example.com', () => null, false)).toBe(false)
   })
 
   it('reports failure when the opener throws', () => {
     expect(openExternalUrl('https://example.com', () => {
       throw new Error('blocked')
-    })).toBe(false)
+    }, false)).toBe(false)
   })
 
-  it('opens a detached blank window and navigates it, instead of trusting a noopener return value', () => {
-    // `window.open(url, '_blank', 'noopener')` returns null by specification even
-    // when the tab opened, which used to turn every successful open into a
-    // "cannot open this link" error in the View.
-    const replace = vi.fn()
-    const handle = { opener: {} as unknown, location: { replace } }
+  it('opens the actual URL and severs opener in a normal browser', () => {
+    const handle = { opener: {} as unknown }
     const open = vi.fn(() => handle)
-    vi.stubGlobal('window', { open })
+    vi.stubGlobal('window', { open, navigator: { userAgent: 'Chrome' } })
 
     try {
       expect(openExternalUrl('https://example.com/report?id=7')).toBe(true)
-      // No `noopener` feature string, or the handle would be null again.
-      expect(open).toHaveBeenCalledWith('about:blank', '_blank')
+      expect(open).toHaveBeenCalledWith('https://example.com/report?id=7', '_blank')
       expect(handle.opener).toBeNull()
-      expect(replace).toHaveBeenCalledWith('https://example.com/report?id=7')
     } finally {
       vi.unstubAllGlobals()
     }
   })
 
-  it('still reports a genuinely blocked popup with the default opener', () => {
+  it('treats a denied in-app window as delivered on DSH Desktop, where the main process opens http(s) externally', () => {
+    // DSH's Electron main process handles http(s) URLs from window.open with
+    // shell.openExternal and always returns deny, so the renderer receives null.
+    const open = vi.fn(() => null)
+    expect(openExternalUrl('https://example.com/report?id=7', open, true)).toBe(true)
+    expect(open).toHaveBeenCalledWith('https://example.com/report?id=7')
+    vi.stubGlobal('window', { dshDesktop: {}, open: () => null })
+    try {
+      expect(openExternalUrl('https://example.com/report')).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('still reports a genuinely blocked popup with the default opener in a normal browser', () => {
+    vi.stubGlobal('navigator', { userAgent: 'Chrome' })
     vi.stubGlobal('window', { open: () => null })
     try {
       expect(openExternalUrl('https://example.com/report')).toBe(false)

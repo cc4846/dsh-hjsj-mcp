@@ -150,6 +150,8 @@ export interface BridgeLifecycleOptions {
   serverName?: string
   hostInfo?: { name: string; version: string }
   rpcCall: ClientConnectionRpc['rpc']['call']
+  /** Called when a View's `ui/open-link` request could not be opened automatically. */
+  onOpenLinkBlocked?: (url: string) => void
 }
 
 export interface BridgeLifecycleHandle {
@@ -170,6 +172,38 @@ export interface BridgeLifecycleHandle {
    * remount or any other supersession.
    */
   dispose(notifyView: boolean): void
+}
+
+const PROCESS_ROOT_SELECTOR = '[data-step-process], [data-turn-process]'
+
+/**
+ * Finds the DSH process-disclosure root that owns `element`.
+ * DSH 0.4 uses `[data-step-process]`; older releases used `[data-turn-process]`.
+ */
+export function processRootFor(element: Element): HTMLElement | null {
+  // Start at the parent: legacy toggle buttons carry the same
+  // `data-turn-process` attribute as their root, and must resolve to the root
+  // rather than to themselves.
+  const root = element.parentElement?.closest?.(PROCESS_ROOT_SELECTOR)
+  return root instanceof HTMLElement ? root : null
+}
+
+/** Returns the header button that expands/collapses a DSH process group. */
+export function processToggleFor(root: HTMLElement): HTMLButtonElement | null {
+  if (root.matches('[data-turn-process]')) {
+    return root.querySelector<HTMLButtonElement>('button[data-turn-process]')
+  }
+  return root.querySelector<HTMLButtonElement>(':scope > div:first-child button[aria-controls][aria-expanded]')
+}
+
+/** Whether a DSH process group (or its inner collapsible body) is currently folded. */
+export function isProcessCollapsed(root: HTMLElement): boolean {
+  const hidden = root.hasAttribute('hidden') || root.getAttribute('data-chat-motion') === 'collapse'
+  const toggle = processToggleFor(root)
+  if (root.matches('[data-turn-process]')) {
+    return hidden || toggle === null || !toggle.hasAttribute('data-open')
+  }
+  return hidden || toggle?.getAttribute('aria-expanded') === 'false'
 }
 
 /**
@@ -201,7 +235,9 @@ export function createBridgeLifecycle(options: BridgeLifecycleOptions): BridgeLi
     // back to a copyable link) instead of silently doing nothing.
     const target = toSafeExternalUrl(url)
     if (!target) return { isError: true }
-    return openExternalUrl(target) ? {} : { isError: true }
+    if (openExternalUrl(target)) return {}
+    options.onOpenLinkBlocked?.(target)
+    return { isError: true }
   }
 
   bridge.oncalltool = async (params, extra) => {
@@ -269,12 +305,6 @@ export function createBridgeLifecycle(options: BridgeLifecycleOptions): BridgeLi
 
 export function McpAppToolView({ tool, connection, block, requiresResultViews = false }: McpAppToolViewProps) {
   const t = useTranslate()
-  const [localExpanded, setLocalExpanded] = useState(true)
-  const isExpanded = localExpanded
-
-  const toggleExpanded = () => {
-    setLocalExpanded(!localExpanded)
-  }
 
   const call = useMemo(() => resolveSettledAppCall(block, tool), [block, tool])
   const sessionToken = call?.sessionToken
@@ -285,6 +315,7 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
   const [resource, setResource] = useState<ResourceData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [height, setHeight] = useState<number>(360)
+  const [blockedLink, setBlockedLink] = useState<string | null>(null)
   const [activeSrcDoc, setActiveSrcDoc] = useState<string | null>(null)
   const [navCount, setNavCount] = useState<number>(0)
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -304,6 +335,7 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
   // Clear error and reset navigation counter when call targets change
   useEffect(() => {
     setError(null)
+    setBlockedLink(null)
     setNavCount(0)
   }, [sessionToken, resourceUri, argsRaw])
 
@@ -353,11 +385,15 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
     const contentWindow = iframe.contentWindow
     if (!contentWindow) return
 
+    let disposed = false
     const handle = createBridgeLifecycle({
       contentWindow,
       sessionToken,
       serverName,
       rpcCall: (channel, endpoint, payload, signal) => connectionRef.current.rpc.call(channel, endpoint, payload, signal),
+      onOpenLinkBlocked: url => {
+        if (!disposed) setBlockedLink(url)
+      },
     })
     const { bridge, transport } = handle
     bridgeRef.current = bridge
@@ -365,7 +401,6 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
     isInitializedRef.current = false
 
     let lastHeight = 360
-    let disposed = false
 
     // Sliding-window resize defense: 1000ms window, max 10 events, flushes final height on unlock
     bridge.onsizechange = (params) => {
@@ -505,7 +540,18 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
 
       let el: HTMLElement | null = iframe.parentElement
       while (el && el !== document.body) {
-        if (el.hasAttribute('hidden')) {
+        const isStepProcess = el.matches('[data-step-process]')
+        if (isStepProcess) {
+          const collapsed = el.hasAttribute('hidden') || el.getAttribute('data-chat-motion') === 'collapse'
+          if (collapsed) {
+            // DSH 0.4 listens for `beforematch` on its hidden process group and
+            // routes it through its own reveal action: this records the group
+            // as open in DSH's chat store, so it stays open across re-renders.
+            el.dispatchEvent(new Event('beforematch'))
+          }
+          const toggle = processToggleFor(el)
+          if (toggle !== null && toggle.getAttribute('aria-expanded') === 'false') toggle.click()
+        } else if (el.hasAttribute('hidden')) {
           el.dispatchEvent(new Event('beforematch'))
           el.removeAttribute('hidden')
         }
@@ -522,17 +568,12 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
     // mount-time lookup would cache `null` and silently disable the reader
     // intent check below.
     const findTurnProcess = (): HTMLElement | null => {
-      let el: HTMLElement | null = iframe.parentElement
-      while (el && el !== document.body) {
-        if (el.hasAttribute('data-turn-process')) return el
-        el = el.parentElement
-      }
-      return null
+      return processRootFor(iframe)
     }
 
     const isTurnFolded = () => {
       const turn = findTurnProcess()
-      return turn !== null && turn.querySelector('button[data-turn-process][data-open]') === null
+      return turn !== null && isProcessCollapsed(turn)
     }
 
     let settleTimer: ReturnType<typeof setTimeout> | null = null
@@ -567,7 +608,10 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
     const markUserGestureOnToggle = (event: Event) => {
       const target = event.target
       if (!(target instanceof Element)) return
-      if (!target.closest('button[data-turn-process]')) return
+      const button = target.closest('button')
+      if (!(button instanceof HTMLButtonElement)) return
+      const root = processRootFor(button)
+      if (root === null || button !== processToggleFor(root)) return
       markUserGesture()
     }
 
@@ -587,7 +631,7 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
 
     let observedTarget: Element | null = null
     const bindTarget = () => {
-      const next: Element = iframe.closest?.('[data-turn-process]') ?? iframe.parentElement ?? document.body
+      const next: Element = processRootFor(iframe) ?? iframe.parentElement ?? document.body
       if (next === observedTarget) return
       if (observedTarget) {
         observedTarget.removeEventListener('pointerdown', markUserGestureOnToggle, true)
@@ -599,7 +643,7 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
       observer.disconnect()
       observer.observe(observedTarget, {
         attributes: true,
-        attributeFilter: ['hidden', 'data-open', 'aria-expanded'],
+        attributeFilter: ['hidden', 'data-chat-motion', 'data-open', 'aria-expanded'],
         subtree: true,
       })
     }
@@ -661,44 +705,27 @@ export function McpAppToolView({ tool, connection, block, requiresResultViews = 
 
   return (
     <div style={CARD_STYLE} data-mcp-app-tool={tool.rawName}>
-      <div
-        style={{
-          ...TITLE_STYLE,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          cursor: 'pointer',
-          userSelect: 'none',
-        }}
-        onClick={toggleExpanded}
-        title={t('view.expand')}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span>{tool.rawName}</span>
-          <span
-            style={{
-              fontSize: 10,
-              padding: '1px 6px',
-              borderRadius: 8,
-              background: 'rgba(16, 185, 129, 0.15)',
-              color: '#059669',
-              fontWeight: 500,
-            }}
+      <style>{MCP_APP_VIEW_CSS}</style>
+      {blockedLink ? (
+        <div data-mcp-apps-open-link-fallback style={LINK_FALLBACK_STYLE}>
+          <span>{t('view.openLinkBlocked')}</span>
+          <a
+            href={blockedLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setBlockedLink(null)}
+            style={LINK_FALLBACK_ANCHOR_STYLE}
           >
-            Interactive App
-          </span>
+            {t('view.openLinkManual')}
+          </a>
         </div>
-        <span style={{ fontSize: 11, opacity: 0.6 }}>
-          {isExpanded ? t('view.collapse') : t('view.expandLabel')}
-        </span>
-      </div>
+      ) : null}
       <div
         style={{
-          height: isExpanded ? `${height}px` : '0px',
-          visibility: isExpanded ? 'visible' : 'hidden',
+          height: `${height}px`,
+          visibility: 'visible',
           contain: 'strict',
           overflow: 'hidden',
-          transition: 'height 0.15s ease',
         }}
       >
         <iframe
@@ -758,16 +785,38 @@ function resolveSettledAppCall(block: McpAppToolViewProps['block'], tool: UiTool
 }
 
 const CARD_STYLE: React.CSSProperties = {
-  overflow: 'hidden',
   width: '100%',
-  border: '1px solid color-mix(in srgb, currentColor 16%, transparent)',
-  borderRadius: 12,
-  background: 'color-mix(in srgb, currentColor 3%, transparent)',
 }
 
-const TITLE_STYLE: React.CSSProperties = {
-  padding: '8px 12px',
-  borderBottom: '1px solid color-mix(in srgb, currentColor 12%, transparent)',
-  font: '600 12px/1.4 system-ui, sans-serif',
-  opacity: 0.72,
+/**
+ * DSH caps its collapsible tool-process body at min(400px, 50vh) with its own
+ * scrollbar. When that body contains an MCP App, the App already auto-sizes its
+ * iframe (via ui/notifications/size-changed), so the extra outer cap produces
+ * a second, cramped scroll area. Lift the cap only for `*_body` ancestors that
+ * actually contain this plugin's card; other tool output keeps DSH's default.
+ */
+const MCP_APP_VIEW_CSS = `
+[class*="_body"]:has([data-mcp-app-tool]) {
+  max-height: none !important;
+  overflow-y: visible !important;
+}
+`
+
+const LINK_FALLBACK_STYLE: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 6,
+  padding: '6px 12px',
+  borderBottom: '1px solid color-mix(in srgb, currentColor 10%, transparent)',
+  background: 'color-mix(in srgb, #b42318 8%, transparent)',
+  color: '#b42318',
+  fontSize: 12,
+  lineHeight: 1.5,
+}
+
+const LINK_FALLBACK_ANCHOR_STYLE: React.CSSProperties = {
+  color: '#2563eb',
+  fontWeight: 600,
+  textDecoration: 'underline',
 }

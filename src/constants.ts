@@ -9,6 +9,9 @@ export const PLUGIN_PACKAGE_NAME = typeof __PKG_NAME__ !== 'undefined' ? __PKG_N
  */
 export const DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024 // 16 MB
 
+/** Maximum length of a connector's optional human-readable display name. */
+export const MAX_SERVER_DISPLAY_NAME_LENGTH = 120
+
 /** Maximum total characters of text delivered by a single app ui/message submission. */
 export const MAX_APP_MESSAGE_TEXT_CHARS = 32_768
 /** Maximum content blocks accepted in a single app ui/message submission. */

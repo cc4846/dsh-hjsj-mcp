@@ -15,12 +15,12 @@ import {
 import { ToolsDrawer } from './ToolsDrawer'
 import { useSurfaceColors } from './surface'
 import { useTranslate, type Translate } from './i18n'
-import { PLUGIN_PACKAGE_NAME } from '../constants'
+import { JSON_IMPORT_MAX_BYTES, parseMcpServersJson, toUpsertPayload } from './json-import'
+import type { MessageKey } from './locales/en'
 
 export interface ConnectorsPageProps {
   connection: ClientConnectionRpc
   on?: (event: string, listener: (...args: unknown[]) => void) => () => void
-  showPluginAttribution?: boolean
 }
 
 type StatusFilter = 'all' | 'connected' | 'attention'
@@ -47,6 +47,10 @@ function monogramColor(name: string): string {
 function monogramText(name: string): string {
   const clean = name.replace(/[^a-zA-Z0-9]/g, '')
   return (clean.slice(0, 2) || name.slice(0, 2) || '?').toUpperCase()
+}
+
+function serverDisplayName(server: { name: string; displayName?: string }, fallback: string): string {
+  return server.displayName || fallback
 }
 
 function needsAttention(server: ServerStatus): boolean {
@@ -80,7 +84,29 @@ function parseMaskedConfigs(value: unknown): Record<string, MaskedUiServerConfig
   return map
 }
 
-export function ConnectorsPage({ connection, on, showPluginAttribution }: ConnectorsPageProps) {
+interface ImportIssueView {
+  name: string
+  code: string
+  detail?: string
+}
+
+interface ImportNotice {
+  tone: 'success' | 'error'
+  summary: string
+  details: string[]
+}
+
+async function readFileText(file: File): Promise<string> {
+  if (typeof file.text === 'function') return file.text()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read file'))
+    reader.readAsText(file)
+  })
+}
+
+export function ConnectorsPage({ connection, on }: ConnectorsPageProps) {
   const t = useTranslate()
   const [servers, setServers] = useState<ServerStatus[] | null>(null)
   const [uiConfigs, setUiConfigs] = useState<Record<string, MaskedUiServerConfig>>({})
@@ -93,16 +119,20 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
   const [openMenu, setOpenMenu] = useState<string | null>(null)
 
   const [modalState, setModalState] = useState<
-    | { mode: 'create' }
     | { mode: 'edit'; config: MaskedUiServerConfig }
     | null
   >(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [importBusy, setImportBusy] = useState(false)
+  const [dragActive, setDragActive] = useState(false)
+  const [importNotice, setImportNotice] = useState<ImportNotice | null>(null)
 
   const mountedRef = useRef(true)
   const refreshSeqRef = useRef(0)
+  const dragDepthRef = useRef(0)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const refresh = useCallback(async () => {
     const seq = ++refreshSeqRef.current
@@ -178,6 +208,7 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
         return false
       }
       if (needle === '') return true
+      if (serverDisplayName(server, server.name).toLowerCase().includes(needle)) return true
       if (server.name.toLowerCase().includes(needle)) return true
       return (server.tools ?? []).some(t => t.rawName.toLowerCase().includes(needle))
     })
@@ -230,9 +261,128 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
     }
   }
 
+  const localizeImportIssue = useCallback((issue: ImportIssueView) => {
+    const key = `connectors.importJson.error.${issue.code}` as MessageKey
+    return t(key, { name: issue.name || '?', detail: issue.detail ?? '' })
+  }, [t])
+
+  const handleImportFile = useCallback(async (file: File | null | undefined) => {
+    if (!file || importBusy) return
+    if (typeof file.size === 'number' && file.size > JSON_IMPORT_MAX_BYTES) {
+      setImportNotice({ tone: 'error', summary: t('connectors.importJson.fileTooLarge'), details: [] })
+      return
+    }
+    setImportBusy(true)
+    setImportNotice(null)
+    try {
+      let text: string
+      try {
+        text = await readFileText(file)
+      } catch {
+        setImportNotice({ tone: 'error', summary: t('connectors.importJson.fileReadError'), details: [] })
+        return
+      }
+      const parsed = parseMcpServersJson(text)
+      if (!parsed.ok) {
+        setImportNotice({
+          tone: 'error',
+          summary: t(parsed.error === 'invalid-json' ? 'connectors.importJson.invalidJson' : 'connectors.importJson.missingServers'),
+          details: [],
+        })
+        return
+      }
+      const existing = new Set((servers ?? []).map(server => server.name))
+      const issues: ImportIssueView[] = [...parsed.issues]
+      let created = 0
+      let updated = 0
+      for (const server of parsed.servers) {
+        const wasExisting = existing.has(server.name)
+        try {
+          const res = await connection.rpc.call('/api', 'mcp-apps/servers/upsert', toUpsertPayload(server))
+          if (res.ok) {
+            if (wasExisting) updated += 1
+            else created += 1
+            existing.add(server.name)
+          } else {
+            issues.push({ name: server.name, code: 'importFailed', detail: res.error.message })
+          }
+        } catch (err) {
+          issues.push({
+            name: server.name,
+            code: 'importFailed',
+            detail: err instanceof Error ? err.message : String(err),
+          })
+        }
+      }
+      setImportNotice({
+        tone: created + updated > 0 ? 'success' : 'error',
+        summary: t('connectors.importJson.summary', { created, updated, skipped: issues.length }),
+        details: issues.map(localizeImportIssue),
+      })
+      if (created + updated > 0) void refresh()
+    } finally {
+      setImportBusy(false)
+    }
+  }, [connection, importBusy, localizeImportIssue, refresh, servers, t])
+
+  const eventHasFiles = (event: React.DragEvent<HTMLDivElement>) => (
+    Array.from(event.dataTransfer?.types ?? []).includes('Files')
+  )
+  const onDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!eventHasFiles(event)) return
+    event.preventDefault()
+    dragDepthRef.current += 1
+    setDragActive(true)
+  }
+  const onDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!eventHasFiles(event)) return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  }
+  const onDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!eventHasFiles(event)) return
+    event.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) setDragActive(false)
+  }
+  const onDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!eventHasFiles(event)) return
+    event.preventDefault()
+    dragDepthRef.current = 0
+    setDragActive(false)
+    if (importBusy) return
+    const files = event.dataTransfer?.files
+    if (!files || files.length !== 1) {
+      setImportNotice({ tone: 'error', summary: t('connectors.importJson.singleFile'), details: [] })
+      return
+    }
+    void handleImportFile(files[0] ?? null)
+  }
+
   return (
-    <div style={PAGE_STYLE} data-mcp-apps-connectors aria-label={t('connectors.pageLabel')}>
+    <div
+      style={PAGE_STYLE}
+      data-mcp-apps-connectors
+      aria-label={t('connectors.pageLabel')}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       <style>{CONNECTORS_STYLE_CSS}</style>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        style={{ display: 'none' }}
+        onChange={event => {
+          const input = event.currentTarget
+          const file = input.files?.[0] ?? null
+          input.value = ''
+          void handleImportFile(file)
+        }}
+        data-mcp-apps-json-input
+      />
       <div style={TOOLBAR_STYLE}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 220px', minWidth: 180, flexWrap: 'wrap' }}>
           <div style={SEARCH_WRAPPER_STYLE}>
@@ -257,11 +407,6 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
               style={SEARCH_INPUT_STYLE}
             />
           </div>
-          {showPluginAttribution ? (
-            <span style={ATTRIBUTION_BADGE_STYLE} data-mcp-apps-attribution>
-              {t('connectors.attribution', { name: PLUGIN_PACKAGE_NAME })}
-            </span>
-          ) : null}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -288,15 +433,46 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
           </div>
           <button
             type="button"
-            onClick={() => setModalState({ mode: 'create' })}
+            onClick={() => fileInputRef.current?.click()}
+            disabled={importBusy}
             className="mcpConnPrimary"
-            style={ADD_BTN_STYLE}
-            data-mcp-apps-add-connector
+            style={PRIMARY_BTN_STYLE}
+            title={t('connectors.importJson.hint')}
+            data-mcp-apps-import-json
           >
-            {t('connectors.add')}
+            {importBusy ? t('connectors.importJson.importing') : t('connectors.importJson')}
           </button>
         </div>
       </div>
+
+      {importNotice ? (
+        <div
+          role={importNotice.tone === 'error' ? 'alert' : 'status'}
+          style={importNotice.tone === 'error' ? ERROR_BANNER_STYLE : SUCCESS_BANNER_STYLE}
+          data-mcp-apps-import-notice
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+            <div>
+              <div>{importNotice.summary}</div>
+              {importNotice.details.length > 0 ? (
+                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                  {importNotice.details.map((detail, index) => (
+                    <li key={index}>{detail}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => setImportNotice(null)}
+              aria-label={t('connectors.importJson.dismiss')}
+              style={NOTICE_CLOSE_STYLE}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {loadError ? (
         <div style={ERROR_BANNER_STYLE} role="alert">{loadError}</div>
@@ -334,12 +510,17 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
               <span>{t('connectors.empty.none')}</span>
               <button
                 type="button"
-                onClick={() => setModalState({ mode: 'create' })}
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importBusy}
                 className="mcpConnPrimary"
-                style={ADD_BTN_STYLE}
+                style={PRIMARY_BTN_STYLE}
+                data-mcp-apps-import-json-empty
               >
-                {t('connectors.add')}
+                {importBusy ? t('connectors.importJson.importing') : t('connectors.importJson')}
               </button>
+              <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary, #6b7280)' }}>
+                {t('connectors.importJson.dropBody')}
+              </span>
             </div>
           ) : (
             t('connectors.emptyFiltered')
@@ -395,7 +576,7 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
 
       {deleteTarget ? (
         <DeleteConfirmDialog
-          targetName={deleteTarget}
+          targetName={serverDisplayName(servers?.find(s => s.name === deleteTarget) ?? { name: deleteTarget }, t('connectors.unnamed'))}
           yamlDefined={Boolean(servers?.find(s => s.name === deleteTarget)?.yamlDefined)}
           deleting={deleting}
           error={deleteError}
@@ -405,6 +586,13 @@ export function ConnectorsPage({ connection, on, showPluginAttribution }: Connec
           }}
           onConfirm={() => { void handleConfirmRemove() }}
         />
+      ) : null}
+
+      {dragActive ? (
+        <div style={DROP_OVERLAY_STYLE} data-mcp-apps-json-dropzone aria-hidden="true">
+          <div style={{ fontWeight: 600, fontSize: 14 }}>{t('connectors.importJson.dropTitle')}</div>
+          <div style={{ fontSize: 12 }}>{t('connectors.importJson.dropBody')}</div>
+        </div>
       ) : null}
     </div>
   )
@@ -607,6 +795,7 @@ function ConnectorRow({
   const canImport = server.source === 'yaml' && server.yamlImportBlocker === null
   const importBlocker = server.source === 'yaml' && typeof server.yamlImportBlocker === 'string' ? server.yamlImportBlocker : null
   const isRemote = server.transport === 'sse' || server.transport === 'streamable-http'
+  const displayName = serverDisplayName(server, t('connectors.unnamed'))
   const requiresInteractiveAuth = Boolean(
     server.oauth && server.oauth.state !== 'authenticated' && server.oauth.grantType !== 'client_credentials'
   )
@@ -704,16 +893,16 @@ function ConnectorRow({
             aria-expanded={isExpanded}
             className="mcpConnRowBtn"
             style={CONNECTOR_TOGGLE_BTN_STYLE}
-            title={t('connectors.row.toggleTools', { name: server.name })}
+            title={t('connectors.row.toggleTools', { name: displayName })}
           >
             <span
               aria-hidden="true"
               style={{ ...MONOGRAM_STYLE, background: monogramColor(server.name) }}
             >
-              {monogramText(server.name)}
+              {monogramText(displayName)}
             </span>
             <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {server.name}
+              {displayName}
             </span>
             {tasks.length > 0 ? (
               <span style={TASK_COUNT_PILL_STYLE}>{t('connectors.row.running', { count: tasks.length })}</span>
@@ -775,7 +964,7 @@ function ConnectorRow({
             onClick={onToggleMenu}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            aria-label={t('connectors.row.actions', { name: server.name })}
+            aria-label={t('connectors.row.actions', { name: displayName })}
             className="mcpConnControl"
             style={OVERFLOW_BTN_STYLE}
             data-mcp-apps-menu-trigger={server.name}
@@ -983,6 +1172,7 @@ const SKELETON_BLOCK_STYLE: React.CSSProperties = {
 }
 
 const PAGE_STYLE: React.CSSProperties = {
+  position: 'relative',
   display: 'flex',
   flexDirection: 'column',
   gap: 14,
@@ -1026,12 +1216,6 @@ const SEARCH_INPUT_STYLE: React.CSSProperties = {
   boxSizing: 'border-box',
 }
 
-const ATTRIBUTION_BADGE_STYLE: React.CSSProperties = {
-  fontSize: 11,
-  color: 'var(--dsw-alias-label-tertiary, #6b7280)',
-  whiteSpace: 'nowrap',
-}
-
 const FILTER_GROUP_STYLE: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
@@ -1060,7 +1244,7 @@ const FILTER_BTN_ACTIVE_STYLE: React.CSSProperties = {
   color: 'var(--dsw-alias-label-primary, inherit)',
 }
 
-const ADD_BTN_STYLE: React.CSSProperties = {
+const PRIMARY_BTN_STYLE: React.CSSProperties = {
   font: 'inherit',
   fontSize: 12,
   fontWeight: 600,
@@ -1298,6 +1482,41 @@ const ERROR_BANNER_STYLE: React.CSSProperties = {
   fontSize: 12,
   background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary, #b42318) 10%, transparent)',
   color: 'var(--dsw-alias-state-error-primary, #b42318)',
+}
+
+const SUCCESS_BANNER_STYLE: React.CSSProperties = {
+  ...ERROR_BANNER_STYLE,
+  background: 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #067647) 10%, transparent)',
+  color: 'var(--dsw-alias-state-success-primary, #067647)',
+}
+
+const NOTICE_CLOSE_STYLE: React.CSSProperties = {
+  font: 'inherit',
+  fontSize: 14,
+  lineHeight: 1,
+  padding: 2,
+  border: 'none',
+  background: 'transparent',
+  color: 'inherit',
+  cursor: 'pointer',
+}
+
+const DROP_OVERLAY_STYLE: React.CSSProperties = {
+  position: 'absolute',
+  inset: 0,
+  zIndex: 30,
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+  padding: 20,
+  textAlign: 'center',
+  borderRadius: 12,
+  border: '2px dashed var(--dsw-alias-state-info-primary, #2563eb)',
+  background: 'color-mix(in srgb, var(--dsw-alias-surface-primary, #ffffff) 88%, transparent)',
+  color: 'var(--dsw-alias-label-primary, inherit)',
+  pointerEvents: 'none',
 }
 
 const MODAL_BACKDROP_STYLE: React.CSSProperties = {

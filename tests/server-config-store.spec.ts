@@ -168,6 +168,40 @@ describe('ServerConfigStore & getDshDataDir', () => {
     expect(JSON.stringify(masked)).not.toContain('csec')
   })
 
+  it('returns displayName and X-MCP-APP-ID in clear while keeping other headers masked', () => {
+    const store = new ServerConfigStore()
+    store.upsert('hjtest', {
+      displayName: '  宏景测试  ',
+      transport: 'streamable-http',
+      url: 'http://127.0.0.1:8083/mcp',
+      headers: {
+        'x-mcp-app-id': 'ai',
+        Authorization: 'Bearer secret-token',
+        'X-Api-Key': 'key-secret',
+      },
+    })
+    const stored = store.get('hjtest')!
+    expect(stored.displayName).toBe('宏景测试')
+
+    const masked = maskUiServerConfig('hjtest', stored)
+    expect(masked.displayName).toBe('宏景测试')
+    expect(masked.headers).toEqual({
+      'x-mcp-app-id': 'ai',
+      Authorization: '',
+      'X-Api-Key': '',
+    })
+    expect(masked.secretKeys).toEqual(['Authorization', 'X-Api-Key'])
+    expect(JSON.stringify(masked)).not.toContain('secret-token')
+    expect(JSON.stringify(masked)).not.toContain('key-secret')
+
+    // An explicitly empty displayName is omitted so the UI falls back to the ID.
+    expect(sanitizeUiServerConfig({
+      displayName: '   ',
+      transport: 'streamable-http',
+      url: 'https://mcp.example.com/mcp',
+    })?.displayName).toBeUndefined()
+  })
+
   it('gives YAML (cordis.patch.yml) precedence over UI servers on name collision and blocks UI edits/removals', async () => {
     const store = new ServerConfigStore()
     store.upsert('shared', { transport: 'sse', url: 'https://ui.example.com/sse' })

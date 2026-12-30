@@ -33,6 +33,9 @@ export interface CreateSessionOptions {
   callId?: ToolCallIdentifier
 }
 
+/** Default lifetime of one MCP App session token: 24 hours. */
+export const DEFAULT_APP_SESSION_TTL_MS = 24 * 60 * 60 * 1000
+
 export class AppSessionStore {
   private sessions = new Map<string, AppSession>()
   private ttlMs: number
@@ -40,7 +43,7 @@ export class AppSessionStore {
   private pruneTimer?: NodeJS.Timeout | ReturnType<typeof setInterval>
 
   constructor(
-    ttlMs: number = 3600 * 1000,
+    ttlMs: number = DEFAULT_APP_SESSION_TTL_MS,
     maxSessions: number = 1000,
     pruneIntervalMs: number = 60 * 1000
   ) {

@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { AppSessionStore, type AgentSessionId, type ToolCallIdentifier } from '../src/session-store'
+import {
+  AppSessionStore,
+  DEFAULT_APP_SESSION_TTL_MS,
+  type AgentSessionId,
+  type ToolCallIdentifier,
+} from '../src/session-store'
 
 describe('AppSessionStore', () => {
   it('creates unique 256-bit cryptographic tokens and attaches agentId and callId', () => {
@@ -38,6 +43,15 @@ describe('AppSessionStore', () => {
     const session = store.createSession('server1', 'tool1', 'ui://res')
 
     expect(store.get(session.sessionToken)).toBeUndefined()
+    store.dispose()
+  })
+
+  it('defaults to a 24-hour session TTL', () => {
+    const store = new AppSessionStore()
+    const session = store.createSession('server1', 'tool1', 'ui://res')
+
+    expect(DEFAULT_APP_SESSION_TTL_MS).toBe(24 * 60 * 60 * 1000)
+    expect(session.expiresAt - session.createdAt).toBe(24 * 60 * 60 * 1000)
     store.dispose()
   })
 

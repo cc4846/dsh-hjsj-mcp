@@ -241,6 +241,8 @@ export interface ResourceResponse {
  */
 export interface ServerStatus {
   name: string
+  /** Optional human-readable name for UI display; operations still use `name`. */
+  displayName?: string
   transport: ServerConfig['transport']
   connected: boolean
   toolCount: number
@@ -674,6 +676,7 @@ export class ServerPool {
       }
       return {
         name,
+        ...(serverConfig.displayName ? { displayName: serverConfig.displayName } : {}),
         transport: serverConfig.transport,
         connected: this.servers.has(name),
         toolCount,
